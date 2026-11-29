@@ -844,8 +844,8 @@ public partial class UnitPanelUI : MonoBehaviour
         if (building.facilityKind == FacilityKind.House || building.facilityKind == FacilityKind.LuxuryHouse) parts.Add("人口上限 +" + data.SpecialValue);
         else if (building.facilityKind == FacilityKind.Warehouse) parts.Add("資源容量 +" + data.SpecialValue);
         else if (building.facilityKind == FacilityKind.Barracks) parts.Add("現在特殊効果なし");
-        else if (FacilityData.IsSubCrystal(building.facilityKind)) parts.Add(building.RuntimeSystems?.MapCreate?.FixedHomelands == true
-            ? "前哨拠点・周囲1マスのダンジョンを支配" : "領地拡張 半径" + SubCrystalSystem.SubCrystalTerritoryRadius);
+        else if (FacilityData.IsSubCrystal(building.facilityKind))
+            parts.Add("周囲1マスを領地に追加。建築・召喚・ダンジョン支配に使えます。");
         return string.Join("\n", parts);
     }
 

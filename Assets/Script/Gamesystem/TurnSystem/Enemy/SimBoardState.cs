@@ -55,11 +55,22 @@ public partial class SimBoardState
     internal int SoulCost(Kind kind) => standardSoulCost == 0 ? 0 :
         CampaignRewards.RecruitmentCost(kind, TryGetRecruitment(kind, out var definition) ? definition.SoulCostOverride : 0, standardSoulCost);
     internal bool CanPaySouls(Team team, Kind kind) => SoulCost(kind) <= (team == Team.Enemy ? ownSouls : possibleOpponentSouls);
-    internal bool InRecruitmentRows(Team team, Vector3Int cell)
+    internal bool CanRecruitInTerritory(Team team, Vector3Int cell)
     {
+        // A crystal grants adjacent recruitment space, never its own footprint.
+        foreach (var unit in Units)
+            if (unit.IsAlive && unit.Kind == Kind.SubCrystal && GridHelper.MatchXZ(unit.Position, cell))
+                return false;
         if (standardSoulCost == 0) return true;
         Team actual = team == Team.Enemy ? RealActorTeam : RealActorTeam == Team.Player ? Team.Enemy : Team.Player;
-        return MapCreate.InHomeRows(cell.z, actual, recruitmentDepth);
+        if (MapCreate.InHomeRows(cell.z, actual, recruitmentDepth)) return true;
+        Team opponent = actual == Team.Player ? Team.Enemy : Team.Player;
+        if (MapCreate.InHomeRows(cell.z, opponent, recruitmentDepth)) return false;
+        foreach (var unit in Units)
+            if (unit.Team == team && unit.IsAlive && unit.Kind == Kind.SubCrystal &&
+                GridHelper.ChebyshevDistance(unit.Position, cell) <= SubCrystalSystem.SubCrystalTerritoryRadius)
+                return true;
+        return false;
     }
     public int SummonsThisTurn(Team team) => team == Team.Enemy ? EnemySummons : team == Team.Player ? PlayerSummons : SummonTurnRules.Limit;
 
@@ -208,7 +219,8 @@ public partial class SimBoardState
 
         // Owned structures also provide friendly vision. Only the board's observed snapshot is read.
         foreach (var observer in realBoard.SpecialObservedActors)
-            if (observer.team == realBoard.ActorTeam && observer.type != Type.Unit && capturedActors.Add(observer))
+            if (observer.type != Type.Unit && (observer.team == realBoard.ActorTeam || observer.kind == Kind.SubCrystal)
+                && capturedActors.Add(observer))
                 state.Units.Add(CaptureUnit(observer, idCounter++, state.ToSimulationTeam(observer.team),state.TurnCount,state.RealActorTeam == Team.Player));
 
         // AP

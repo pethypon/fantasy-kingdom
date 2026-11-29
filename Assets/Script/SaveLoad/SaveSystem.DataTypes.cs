@@ -87,6 +87,7 @@ public static partial class SaveSystem
         public List<Vector3Int> LandOverrides;
         public CampaignRewards Campaign;
         public bool FixedHomelands;
+        public bool CenteredHomelands;
         public int MapWidth, MapDepth;
         public int MapMinY = 0, MapMaxY = 2, MapAverageFoundation = 2, MapAmplitude = 6;
         public bool HasMapGenerationSettings;

@@ -70,6 +70,7 @@ public partial class MapCreate : MonoBehaviour
     // Older saves retain their original terrain layout.
     public bool UseR1Terrain { get; set; } = true;
     public bool FixedHomelands { get; internal set; }
+    public bool CenteredHomelands { get; internal set; }
     private bool[,] rivers;
     private int[,] topY;
     private readonly HashSet<Vector3Int> excludedPlacementCells = new HashSet<Vector3Int>();
@@ -111,7 +112,7 @@ public partial class MapCreate : MonoBehaviour
         {
             for (int attempt = 0; !PrepareOpeningRegion(); attempt++)
             {
-                if (attempt == 64) throw new System.InvalidOperationException("両陣営を接続できる地形が見つかりません。川幅と地形設定を確認してください。");
+                if (attempt == 64) throw new System.InvalidOperationException("両陣営を接続できる地形が見つかりません。地形設定を確認してください。");
                 seedx = Random.Range(0f, 1_000_000f);
                 seedz = Random.Range(0f, 1_000_000f);
                 GenerateHeightmap();
@@ -146,7 +147,7 @@ public partial class MapCreate : MonoBehaviour
                 int perlin = Mathf.RoundToInt(noise * Amplitude);
                 topY[x, z] = UseR1Terrain ? Mathf.Clamp(Mathf.FloorToInt(noise * 3f), 0, 2)
                     : Mathf.Clamp(AverageFoundation + perlin, 0, maxY - 1);
-                if (UseR1Terrain)
+                if (UseR1Terrain && riverHalfWidth > 0f)
                 {
                     float riverLine = Mathf.PerlinNoise(z * noiseScale + seedz, seedx) * (maxX - 1);
                     rivers[x, z] = Mathf.Abs(x - riverLine) < riverHalfWidth;
@@ -154,6 +155,7 @@ public partial class MapCreate : MonoBehaviour
                 }
             }
         }
+        if (CenteredHomelands) LevelCrystalGround();
     }
 
     // ==== マップ & Fog 構築 ====

@@ -33,7 +33,7 @@ public sealed partial class GameDevelopmentStudioWindow
         EditorGUILayout.PropertyField(so.FindProperty("campaignRewards"), new GUIContent("魂・強化・資源の試験値"), true);
         Heading("新規マップ");
         EditorGUILayout.PropertyField(so.FindProperty("tacticalMapSize"), new GUIContent("正方形マップの辺長（両端3列が領土）"));
-        Fields(so,"noiseScale","riverHalfWidth");
+        Fields(so,"noiseScale");
         Heading("陣営の名前・色・初期状態");
         var factions=so.FindProperty("factions");
         for(int i=0;i<factions.arraySize;i++)

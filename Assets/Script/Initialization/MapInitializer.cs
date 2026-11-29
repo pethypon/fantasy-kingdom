@@ -50,8 +50,10 @@ public static class MapInitializer
             mapCreate.maxZ = loadData.MapDepth;
         }
         mapCreate.FixedHomelands = loadData == null || loadData.FixedHomelands;
+        mapCreate.CenteredHomelands = loadData == null || loadData.CenteredHomelands;
         if (loadData == null)
         {
+            mapCreate.riverHalfWidth = 0f;
             int size = GameAuthoringRules.Active?.tacticalMapSize ?? MapCreate.TacticalSize;
             mapCreate.maxX = mapCreate.maxZ = Mathf.Clamp(size, MapCreate.MinimumTacticalSize, MapCreate.MaximumTacticalSize);
         }

@@ -43,7 +43,10 @@ public class CrystalSystem : MonoBehaviour
 
         if (mapcreate.FixedHomelands)
         {
-            CrystalCore(SelectHome(Team.Player), SelectHome(Team.Enemy));
+            if (mapcreate.CenteredHomelands)
+                PlaceCrystals(HomeCrystalPosition(mapcreate, Team.Player), HomeCrystalPosition(mapcreate, Team.Enemy));
+            else
+                PlaceCrystals(SelectHome(Team.Player), SelectHome(Team.Enemy));
             return;
         }
         PlacePlayerCrystal();
@@ -59,17 +62,29 @@ public class CrystalSystem : MonoBehaviour
         maxx = mapcreate.maxX;
         maxz = mapcreate.maxZ;
 
-        PCP = savedPCP;
+        PlaceCrystals(savedPCP, savedECP);
+        Debug.Log($"[CrystalSystem] セーブから復元: PCP={PCP} ECP={ECP}");
+    }
+
+    private static Vector3 HomeCrystalPosition(MapCreate map, Team team)
+    {
+        var center = map.HomelandCenter(team);
+        if (!map.TryGetHeight(center.x, center.y, out float height))
+            throw new System.InvalidOperationException("領土中央にクリスタルを配置できません。");
+        return new Vector3(center.x, height, center.y);
+    }
+
+    private void PlaceCrystals(Vector3 playerPosition, Vector3 enemyPosition)
+    {
+        PCP = playerPosition;
         var pObj = Instantiate(PlayerCrystal, PCP, Quaternion.identity, Playercrystal);
         ConfigureCrystal(pObj, Team.Player);
         GetComponent<MapCreate>().ExcludePlacementCell(PCP);
 
-        ECP = savedECP;
+        ECP = enemyPosition;
         var eObj = Instantiate(EnemyCrystal, ECP, Quaternion.identity, Enemycrystal);
         ConfigureCrystal(eObj, Team.Enemy);
         GetComponent<MapCreate>().ExcludePlacementCell(ECP);
-
-        Debug.Log($"[CrystalSystem] セーブから復元: PCP={PCP} ECP={ECP}");
     }
 
     private Vector3 SelectHome(Team team)

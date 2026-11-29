@@ -48,7 +48,6 @@ public sealed class GameAuthoringRules : ScriptableObject
     [InspectorName("正方形マップの辺長"), Range(MapCreate.MinimumTacticalSize, MapCreate.MaximumTacticalSize)]
     public int tacticalMapSize = MapCreate.TacticalSize;
     [Range(.01f, 1)] public float noiseScale = .1f;
-    [Range(0, 3)] public float riverHalfWidth = .7f;
     public FactionAuthoringSetting[] factions =
     {
         new FactionAuthoringSetting { team = Team.Player, displayName = "プレイヤー", color = new Color(.18f,.72f,1f), controllerDescription = "手動操作（開発用 F8 AI 切替）" },
@@ -111,7 +110,6 @@ public sealed class GameAuthoringRules : ScriptableObject
         if (!applyRules || map == null) return;
         map.preset = MapPresetSize.Custom;
         map.noiseScale = Mathf.Clamp(SafePositive(noiseScale, .1f), .01f, 1);
-        map.riverHalfWidth = Mathf.Clamp(SafePositive(riverHalfWidth, .7f), 0, 3);
     }
     static float SafePositive(float value, float fallback) => float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Max(0, value);
     static void CopyResources(FactionState.ResourceData from, FactionState.ResourceData to)
