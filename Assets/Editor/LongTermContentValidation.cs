@@ -257,7 +257,7 @@ public static class LongTermContentValidation
         string at = Location(rules);
         // Historical clock fields are inert; old zero clocks must not invalidate an R2 rules asset.
         if (!Finite(rules.noiseScale) || rules.noiseScale <= 0
-            || !Finite(rules.riverHalfWidth) || rules.riverHalfWidth < 0 || rules.maximumAP < 3 || rules.maximumAP > GameConstants.MaxAP)
+            || rules.maximumAP < 3 || rules.maximumAP > GameConstants.MaxAP)
             result.Error(at, "有効なゲームルールの地形・AP設定が不正です。");
         var teams = new HashSet<Team>();
         if (rules.factions == null) { result.Error(at, "陣営一覧がありません。"); return; }

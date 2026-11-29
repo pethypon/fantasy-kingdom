@@ -20,6 +20,9 @@ public static partial class SaveSystem
         if (data.FixedHomelands && (data.MapWidth != data.MapDepth || data.MapDepth < MapCreate.MinimumTacticalSize || data.MapDepth > MapCreate.MaximumTacticalSize
             || data.Campaign == null || !data.Campaign.Valid(data.Turn)))
             return Invalid("固定領土または報酬の保存値が不正です。", out reason);
+        if (data.CenteredHomelands && (!data.FixedHomelands || !data.HasExplicitMapSnapshot
+            || !data.HasMapGenerationSettings || data.MapRiverHalfWidth != 0f))
+            return Invalid("中央配置のマップ設定が不正です。", out reason);
         if (!Finite(data.MapSeedX) || !Finite(data.MapSeedZ)
             || data.HasMapGenerationSettings && (!Finite(data.MapNoiseScale) || data.MapNoiseScale < 0
                 || !Finite(data.MapRiverHalfWidth) || data.MapRiverHalfWidth < 0 || data.MapRiverHalfWidth > 3))

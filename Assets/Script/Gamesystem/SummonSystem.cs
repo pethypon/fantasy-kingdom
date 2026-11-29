@@ -237,8 +237,8 @@ public class SummonSystem : MonoBehaviour
     private bool CheckCanPlaceForTeam(Vector3Int pos, Team team)
     {
         if (!territorysystem.IsInTerritory(pos, team)) return false;
-        if (!mapcreate.HasTileAt(pos.x, pos.z)) return false;
-        if (IsCrystalPosition(pos)) return false;
+        if (!mapcreate.HasTileAt(pos.x, pos.z) || mapcreate.Environment.BlocksMovement(pos.x, pos.z)) return false;
+        if (IsCrystalPosition(pos) || turnGenerator.Systems.SubCrystalSystem?.HasCrystalAt(pos) == true) return false;
 
         // 既にユニットがいる場所には不可（UnitPointData は Y=0 で管理）
         Vector3 posVec = GridHelper.ToUnitPoint(pos);

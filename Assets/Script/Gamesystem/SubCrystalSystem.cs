@@ -21,7 +21,10 @@ public class SubCrystalSystem : MonoBehaviour
 
     // ---- サブクリスタル領地データ ----
     // 各サブクリスタルが所有する領地位置のマッピング
-    private Dictionary<GameObject, List<Vector3>> subCrystalTerritories = new Dictionary<GameObject, List<Vector3>>();
+    private readonly Dictionary<GameObject, (Team team, List<Vector3> cells)> subCrystalTerritories =
+        new Dictionary<GameObject, (Team team, List<Vector3> cells)>();
+    private readonly HashSet<Vector3Int> playerHomeland = new HashSet<Vector3Int>();
+    private readonly HashSet<Vector3Int> enemyHomeland = new HashSet<Vector3Int>();
 
 
     // ---- 定数 ----
@@ -58,6 +61,24 @@ public class SubCrystalSystem : MonoBehaviour
         this.visionGenerator = visionGenerator;
         this.moveGenerator = moveGenerator;
         this.crystalsystem = crystalsystem;
+        subCrystalTerritories.Clear();
+        CaptureHomeland(playerHomeland, territorysystem?.GetTerritory(Team.Player));
+        CaptureHomeland(enemyHomeland, territorysystem?.GetTerritory(Team.Enemy));
+    }
+
+    private static void CaptureHomeland(HashSet<Vector3Int> homeland, List<Vector3> positions)
+    {
+        homeland.Clear();
+        if (positions == null) return;
+        foreach (var position in positions) homeland.Add(GridHelper.ToGridXZ(position));
+    }
+
+    public bool HasCrystalAt(Vector3Int cell)
+    {
+        foreach (var crystal in subCrystalTerritories.Keys)
+            if (crystal != null && crystal.activeInHierarchy && GridHelper.MatchXZ(crystal.transform.position, cell))
+                return true;
+        return false;
     }
 
     // ==================================================================
@@ -65,47 +86,28 @@ public class SubCrystalSystem : MonoBehaviour
     // ==================================================================
     public void ExpandTerritory(GameObject subCrystal, Team team)
     {
-        if (subCrystal == null) return;
+        if (subCrystal == null || subCrystalTerritories.ContainsKey(subCrystal)) return;
 
-        if (mapcreate.FixedHomelands)
+        var ownTerritory = territorysystem.GetTerritory(team);
+        var homeland = team == Team.Player ? playerHomeland : enemyHomeland;
+        var opponent = team == Team.Player ? Team.Enemy : Team.Player;
+        var center = GridHelper.ToGridXZ(subCrystal.transform.position);
+        var cells = new List<Vector3>();
+        for (int dx = -SubCrystalTerritoryRadius; dx <= SubCrystalTerritoryRadius; dx++)
+        for (int dz = -SubCrystalTerritoryRadius; dz <= SubCrystalTerritoryRadius; dz++)
         {
-            // The outpost still grants vision, destruction rewards and its normal return timer.
-            subCrystalTerritories[subCrystal] = new List<Vector3>(0);
-            return;
-        }
-        Vector3 pos = subCrystal.transform.position;
-        var setpos = mapcreate.SetPos;
+            var cell = center + new Vector3Int(dx, 0, dz);
+            if (homeland.Contains(cell) || territorysystem.IsInTerritory(cell, opponent)
+                || !mapcreate.TryGetHeight(cell.x, cell.z, out float height)) continue;
 
-        // サブクリスタル周辺の半径3マス以内を新領地として追加
-        var newTerritory = new List<Vector3>();
-        foreach (var p in setpos)
-        {
-            if (Mathf.Abs(p.x - pos.x) <= SubCrystalTerritoryRadius &&
-                Mathf.Abs(p.z - pos.z) <= SubCrystalTerritoryRadius)
-                newTerritory.Add(p);
-        }
-
-        // 既存領地と重複しないものだけ追加
-        List<Vector3> ptSetPos = territorysystem.GetTerritory(team);
-        List<Vector3> addedPositions = new List<Vector3>();
-
-
-        foreach (var tPos in newTerritory)
-        {
-            bool alreadyExists = GridHelper.ContainsXZ(ptSetPos, GridHelper.ToGrid(tPos));
-
-            if (!alreadyExists)
-            {
-                ptSetPos.Add(tPos);
-                addedPositions.Add(tPos);
-
-            }
+            var position = new Vector3(cell.x, height, cell.z);
+            cells.Add(position);
+            if (!GridHelper.ContainsXZ(ownTerritory, cell)) ownTerritory.Add(position);
         }
 
-        subCrystalTerritories[subCrystal] = addedPositions;
+        // Existing saves can contain neighboring outposts. Record shared support from each one.
+        subCrystalTerritories.Add(subCrystal, (team, cells));
         territorysystem.RefreshVisuals();
-
-        { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[SubCrystalSystem] 領地拡張: {addedPositions.Count}マス追加 (計{ptSetPos.Count}マス)"); }
     }
 
     // ==================================================================
@@ -113,28 +115,25 @@ public class SubCrystalSystem : MonoBehaviour
     // ==================================================================
     public void OnSubCrystalDestroyed(GameObject subCrystal, Team ownerTeam, Team destroyerTeam = Team.None)
     {
-        if (subCrystal == null || !subCrystalTerritories.ContainsKey(subCrystal)) return;
+        if (subCrystal == null || !subCrystalTerritories.TryGetValue(subCrystal, out var claim)) return;
+        subCrystalTerritories.Remove(subCrystal);
 
-        // このサブクリスタルが追加した領地を削除
-        if (subCrystalTerritories.TryGetValue(subCrystal, out var positions))
+        var territory = territorysystem.GetTerritory(ownerTeam);
+        var lostCells = new HashSet<Vector3Int>();
+        foreach (var position in claim.cells)
         {
-            List<Vector3> ptSetPos = territorysystem.GetTerritory(ownerTeam);
-            foreach (var pos in positions)
-            {
-                Vector3Int posGrid = GridHelper.ToGrid(pos);
-                ptSetPos.RemoveAll(p => GridHelper.MatchXZ(p, posGrid));
-            }
-            subCrystalTerritories.Remove(subCrystal);
+            var cell = GridHelper.ToGridXZ(position);
+            if (!IsSupportedByAnotherCrystal(ownerTeam, cell)) lostCells.Add(cell);
+        }
+        if (lostCells.Count > 0)
+        {
+            territory.RemoveAll(position => lostCells.Contains(GridHelper.ToGridXZ(position)));
             var parent = buildsystem.GetBuildingParent(ownerTeam);
             if (parent != null)
-            {
                 foreach (var building in parent.GetComponentsInChildren<Status>())
-                {
-                    if (building.gameObject == subCrystal || !building.IsAlive) continue;
-                    if (positions.Exists(p => GridHelper.MatchXZ(p, building.GridPosition)))
+                    if (building.IsAlive && !FacilityData.IsSubCrystal(building.facilityKind) &&
+                        lostCells.Contains(GridHelper.ToGridXZ(building.transform.position)))
                         DestroyBuilding(building);
-                }
-            }
         }
 
         territorysystem.RefreshVisuals();
@@ -153,6 +152,14 @@ public class SubCrystalSystem : MonoBehaviour
         // 破壊報酬: 自陣以外の駒が壊した場合、破壊側にランダム報酬
         if (destroyerTeam != ownerTeam && (destroyerTeam == Team.Player || destroyerTeam == Team.Enemy))
             GrantDestructionReward(destroyerTeam);
+    }
+
+    private bool IsSupportedByAnotherCrystal(Team team, Vector3Int cell)
+    {
+        foreach (var pair in subCrystalTerritories)
+            if (pair.Key != null && pair.Key.activeInHierarchy && pair.Value.team == team &&
+                GridHelper.ContainsXZ(pair.Value.cells, cell)) return true;
+        return false;
     }
 
     /// <summary>
@@ -242,11 +249,11 @@ public class SubCrystalSystem : MonoBehaviour
         if (territorysystem == null || territorysystem.IsInAnyTerritory(pos.x, pos.z)) return false;
         if (HasTerritoryInRadius1(pos)) return false;
         if (mapcreate == null || !mapcreate.HasTileAt(pos.x, pos.z)) return false;
-        if (mapcreate == null || pos.x < SubCrystalTerritoryRadius || pos.z < SubCrystalTerritoryRadius
+        if (pos.x < SubCrystalTerritoryRadius || pos.z < SubCrystalTerritoryRadius
             || pos.x >= mapcreate.maxX - SubCrystalTerritoryRadius
             || pos.z >= mapcreate.maxZ - SubCrystalTerritoryRadius) return false;
-        if (!IsInTeamVision(pos, team)) return false;
-        if (buildsystem.HasBuildingAt(pos)) return false;
+        if (!IsInTeamVision(pos, team) || mapcreate.Environment.BlocksMovement(pos.x, pos.z)) return false;
+        if (buildsystem.HasBuildingAt(pos) || moveGenerator.IsOccupied(GridHelper.ToUnitPoint(pos))) return false;
         if (IsCrystalPosition(pos)) return false;
 
         return true;

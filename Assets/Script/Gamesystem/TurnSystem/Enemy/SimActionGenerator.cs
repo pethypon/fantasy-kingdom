@@ -346,7 +346,7 @@ public static class SimActionGenerator
             {
                 if (dx == 0 && dz == 0) continue;
                 var pos = new Vector3Int(center.x + dx, 0, center.z + dz);
-                if (board.InRecruitmentRows(team, pos) && board.MapTiles.Contains(pos) && !board.IsOccupied(pos)
+                if (board.CanRecruitInTerritory(team, pos) && board.MapTiles.Contains(pos) && !board.IsOccupied(pos)
                     && !board.Water.Contains(pos) && !board.Mountains.Contains(pos))
                     return pos;
             }
@@ -356,7 +356,7 @@ public static class SimActionGenerator
         int nearest = int.MaxValue;
         foreach (var pos in board.MapTiles)
         {
-            if (!board.InRecruitmentRows(team, pos) || board.IsOccupied(pos) || board.Water.Contains(pos) || board.Mountains.Contains(pos)) continue;
+            if (!board.CanRecruitInTerritory(team, pos) || board.IsOccupied(pos) || board.Water.Contains(pos) || board.Mountains.Contains(pos)) continue;
             int distance = GridHelper.ChebyshevDistance(center, pos);
             if (distance < nearest || distance == nearest && (pos.x < best.x || pos.x == best.x && pos.z < best.z))
             { nearest = distance; best = pos; }

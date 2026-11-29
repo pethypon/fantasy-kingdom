@@ -25,12 +25,28 @@ public partial class MapCreate
             (openingRegion == null || openingRegion.Contains(new Vector2Int((int)cell.x, (int)cell.z)));
     }
 
+    public Vector2Int HomelandCenter(Team team)
+    {
+        int nearRow = HomelandDepth / 2;
+        return new Vector2Int(maxX / 2, team == Team.Player ? nearRow : maxZ - 1 - nearRow);
+    }
+
+    private void LevelCrystalGround()
+    {
+        var player = HomelandCenter(Team.Player);
+        var enemy = HomelandCenter(Team.Enemy);
+        int height = Mathf.Min(1, Mathf.Min(topY[player.x, player.y], topY[enemy.x, enemy.y]));
+        topY[player.x, player.y] = topY[enemy.x, enemy.y] = height;
+    }
+
     // Choose one contiguous landmass with room for both opening rosters.
     private bool PrepareOpeningRegion()
     {
         openingRegion = null;
         var visited = new bool[maxX, maxZ];
         var queue = new Queue<Vector2Int>();
+        var playerCenter = HomelandCenter(Team.Player);
+        var enemyCenter = HomelandCenter(Team.Enemy);
         for (int x = 0; x < maxX; x++)
         for (int z = 0; z < maxZ; z++)
         {
@@ -47,7 +63,8 @@ public partial class MapCreate
                 TryVisit(cell.x, cell.y + 1); TryVisit(cell.x, cell.y - 1);
             }
             if (player >= 5 && enemy >= 5 && (openingRegion == null || region.Count > openingRegion.Count)
-                && HasHomePair(region, Team.Player) && HasHomePair(region, Team.Enemy))
+                && (CenteredHomelands ? region.Contains(playerCenter) && region.Contains(enemyCenter)
+                    : HasHomePair(region, Team.Player) && HasHomePair(region, Team.Enemy)))
                 openingRegion = region;
         }
         return openingRegion != null;

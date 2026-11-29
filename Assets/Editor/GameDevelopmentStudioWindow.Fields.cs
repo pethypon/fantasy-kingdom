@@ -28,7 +28,7 @@ public sealed partial class GameDevelopmentStudioWindow
         {"timeBonusSeconds","手動でターン終了した時の加算秒数"},{"maximumAP","行動ポイントの上限（AP）"},{"moveAP","基本移動AP"},{"attackAP","基本攻撃AP"},{"heightAP","高さ差１段の追加AP"},
         {"minimumAttackDamage","命中した攻撃の最低ダメージ"},
         {"unitUpkeepMultiplier","基本維持費の倍率"},{"citizenAP","市民１人によるAP増加"},{"breadPerCitizen","市民１人が消費するパン"},{"starvationGraceTurns","飢餓の猶予ターン数"},
-        {"noiseScale","地形の細かさ"},{"riverHalfWidth","川の半幅"},
+        {"noiseScale","地形の細かさ"},
         {"color","陣営の表示色"},{"initialAP","初期AP"},
         {"InitialIP","初期介入ポイント（IP）"},{"HistoryTurns","戦況履歴の保存ターン数"},{"PredictionTurns","戦況を予測するターン数"},
         {"ReserveProbability","交戦中に介入を見送る確率"},{"ActiveWarThreshold","激しい交戦と判断する値"},{"BalancedPowerRatio","互角と判断する戦力比"},

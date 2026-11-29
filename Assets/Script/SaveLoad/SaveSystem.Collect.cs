@@ -23,6 +23,7 @@ public static partial class SaveSystem
             Checkpoint = "player_turn",
             Campaign = factionState?.Rewards == null ? null : JsonUtility.FromJson<CampaignRewards>(JsonUtility.ToJson(factionState.Rewards)),
             FixedHomelands = turnGen.Systems.MapCreate.FixedHomelands,
+            CenteredHomelands = turnGen.Systems.MapCreate.CenteredHomelands,
             HasExplicitMapSnapshot = true,
             LandOverrides = new List<Vector3Int>(turnGen.Systems.MapCreate.SavedLandOverrides),
             R1Terrain = turnGen.Systems.MapCreate.UseR1Terrain,
