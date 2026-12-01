@@ -124,7 +124,7 @@ public static class SimActionGenerator
         Team enemyTeam, int ap, SimActionBuffer results)
     {
 
-        if (unit.SummonAttackLocked || unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
+        if (unit.SummonAttackLocked || !board.Simultaneous && unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
         int cost = board.CalcAttackCost(unit);
         if (cost > ap) return;
 
@@ -304,7 +304,7 @@ public static class SimActionGenerator
     static void GenerateSummonActions(SimBoardState board, Team team, int ap,
         SimActionBuffer results)
     {
-        if (board.SummonsThisTurn(team) >= SummonTurnRules.Limit) return;
+        if (!board.CanSummonNow(team)) return;
         var crystalPos = team == Team.Enemy ? board.EnemyCrystalPos : board.PlayerCrystalPos;
         // Every candidate is evaluated against the same board; do not rescan 25 cells per kind.
         Vector3Int spawnPos = FindSpawnPosition(board, team, crystalPos);
@@ -324,6 +324,7 @@ public static class SimActionGenerator
                 if (!UnitStaticData.Table.TryGetValue(kind, out var data)) continue;
                 costAP = data.CostAP;
             }
+            costAP = (int)System.Math.Min(int.MaxValue,(long)costAP*board.SummonAPMultiplier);
             if (costAP > ap) continue;
 
             // クリスタル周囲に空きマスを探す

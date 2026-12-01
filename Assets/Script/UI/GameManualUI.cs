@@ -240,19 +240,21 @@ public class GameManualUI : MonoBehaviour
 
     private string BuildRulesText()
     {
+        var simultaneous=Object.FindFirstObjectByType<TurnGenerator>()?.Simultaneous;
+        bool live=simultaneous?.Enabled == true;
         return
 "<b>■ 基本ルール</b>\n" +
-"  ターン制のチェス風戦略ゲーム。相手の王、またはメインクリスタルのどちらかを倒すと勝利。自軍の王、またはメインクリスタルのどちらかを失うと敗北。サブクリスタルは敗北条件に含みません。\n\n" +
+"  チェス風の戦略ゲーム。相手の王、またはメインクリスタルのどちらかを倒すと勝利。自軍の王、またはメインクリスタルのどちらかを失うと敗北。サブクリスタルは敗北条件に含みません。\n\n" +
 (Object.FindFirstObjectByType<FactionState>()?.Rewards != null
     ? "<b>■ 盤面と報酬</b>\n  両端の3列が固定領土です。5ターンごとに報酬を1つ選びます。駒の召喚には魂と通常の費用が必要です。\n\n" : "") +
 BuildDurabilityRulesText() +
 "<b>■ AP（行動力）</b>\n" +
 $"  市民1人でAP＋{EconomySystem.CitizenAPBonus}。基本AP：移動{APSystem.BaseMoveCost}・通常攻撃{APSystem.BaseAttackCost}。建築・召喚にもAPを使用。\n" +
-"  移動・通常攻撃で疲労が増え、必要APも増加。自軍ターン開始で疲労リセット。\n\n" +
+(live ? $"  APは毎秒＋{simultaneous.Settings.apPerSecond}。疲労は最大{simultaneous.Settings.fatigueMaximum}、{simultaneous.Settings.fatigueRecoverySeconds:0.#}秒ごとに1回復。経済・継続効果は{simultaneous.Settings.roundSeconds:0.#}秒ごとの共通ラウンドで更新。\n\n" : "  移動・通常攻撃で疲労が増え、必要APも増加。自軍ターン開始で疲労リセット。\n\n") +
 "<b>■ 召喚</b>\n" +
-$"  通常攻撃は各駒、自軍ターンに{NormalAttackTurnRules.Limit}回まで（スキル・反撃は別枠）。\n" +
-$"  自軍領地内へ1ターン合計{SummonTurnRules.Limit}体まで。兵種・メイン／サブクリスタルで上限を共有。\n" +
-"  召喚した駒は移動・回復・味方支援が可能。通常攻撃と攻撃スキルは次の自軍ターンから使用できます。\n\n" +
+(live ? "  通常攻撃の回数制限なし。APと駒の行動間隔を満たすと攻撃できます。\n" : $"  通常攻撃は各駒、自軍ターンに{NormalAttackTurnRules.Limit}回まで（スキル・反撃は別枠）。\n") +
+(live ? simultaneous.Settings.summonPolicy == SimultaneousSummonPolicy.Cooldown ? $"  自軍領地内へ召喚。陣営全体で{simultaneous.Settings.summonCooldownSeconds:0.#}秒の間隔を共有。\n" : "  自軍領地内へ召喚。召喚AP2倍・回数上限なし（魂と資源は必要）。\n" : $"  自軍領地内へ1ターン合計{SummonTurnRules.Limit}体まで。兵種・メイン／サブクリスタルで上限を共有。\n") +
+"  召喚した駒は移動・回復・味方支援が可能。通常攻撃と攻撃スキルは同時行動では召喚15秒後、ターン制では次の自軍ターンから使用できます。\n\n" +
 "<b>■ 維持費</b>\n" +
 "  兵士の維持費は毎ターン一定です。基本値とゲームルールの設定倍率から決まります。王と免除対象は維持費なし。\n" +
 "  未払いの兵士は毎ターンHPを失います（暫定：最大HP20%、切上げ、バリア無視）。\n\n" +

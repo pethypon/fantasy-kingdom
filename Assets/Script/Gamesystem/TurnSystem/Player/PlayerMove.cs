@@ -28,6 +28,7 @@ public class PlayerMove : TurnState
     private bool turnEnded;
     private readonly System.Collections.Generic.List<Status> cycleFallback = new System.Collections.Generic.List<Status>();
     private string _lastHintKey = "";
+    long simultaneousRevision = -1;
 
     public PlayerMove(TurnGenerator turn) : base(turn) { }
 
@@ -55,6 +56,11 @@ public class PlayerMove : TurnState
 
     public override void Update()
     {
+        if (Turn.Simultaneous?.Enabled == true)
+        {
+            if (Turn.Simultaneous.Paused) return;
+            RefreshSimultaneousSelection();
+        }
         if (BuildMode)
         {
             SetHintsOnce(InputHintUI.Hints.BuildMode);
@@ -83,6 +89,29 @@ public class PlayerMove : TurnState
         HandleCameraFocus();
         HandleUnitCycle();
         HandleUndo();
+    }
+
+    public void RefreshSimultaneousSelection()
+    {
+        var selected = SelectedUnit;
+        if (selected != null && !selected.IsAlive || selected == null && MenuSwitch)
+        {
+            Systems.MoveGenerator?.MoveReset();
+            Systems.AttackGenerator?.AtkpDestroy();
+            Reset();
+            Systems.UnitPanelUI?.Hide();
+        }
+        if (Turn.Simultaneous == null || simultaneousRevision == Turn.Simultaneous.BoardRevision) return;
+        simultaneousRevision = Turn.Simultaneous.BoardRevision;
+        if (SelectedUnit == null || !SelectedUnit.IsAlive) return;
+        SelectedUnitPosition = SelectedUnit.transform.position;
+        Context.OldCell = SelectedUnitPosition;
+        if (MenuSwitch && SelectedUnit.type == Type.Unit)
+        {
+            Systems.MoveGenerator.MoveReset();
+            Systems.MoveGenerator.MoveCore(SelectedUnit, SelectedUnitPosition);
+        }
+        Systems.UnitPanelUI?.Refresh();
     }
 
     private void SetHintsOnce(string hints)
@@ -161,8 +190,19 @@ public class PlayerMove : TurnState
         if (Context.SelectUnit == null) return;
 
         Status unit = Context.SelectUnit;
-        unit.direction = (unit.direction == Direction.N) ? Direction.S : Direction.N;
-        BoardActorAnimation.NotifyFacing(unit);
+        var simultaneous = Turn.Simultaneous;
+        if (simultaneous?.Enabled == true)
+        {
+            if (!simultaneous.TryCommit(unit, () => {
+                unit.direction = unit.direction == Direction.N ? Direction.S : Direction.N;
+                BoardActorAnimation.NotifyFacing(unit); return true;
+            }, out var reason)) { ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning); return; }
+        }
+        else
+        {
+            unit.direction = (unit.direction == Direction.N) ? Direction.S : Direction.N;
+            BoardActorAnimation.NotifyFacing(unit);
+        }
 
         if (MenuSwitch)
         {
@@ -212,7 +252,7 @@ public class PlayerMove : TurnState
     // ---- ターン終了 ----
     private void HandleTurnEnd()
     {
-        if (!Context.TurnEndDown) return;
+        if (Turn.Simultaneous?.Enabled == true || !Context.TurnEndDown) return;
 
         if (Systems.TimerSystem != null)
             Systems.TimerSystem.StopTurn();
@@ -237,7 +277,7 @@ public class PlayerMove : TurnState
         if (!(mode == AttackMode.Skill) && NormalAttackTurnRules.Exhausted(SelectedUnit))
             { ToastMessageUI.Show(NormalAttackTurnRules.ExhaustedReason, ToastMessageUI.MessageType.Warning); return; }
         if (SummonTurnRules.ModeBlocked(SelectedUnit, mode == AttackMode.Skill))
-        { ToastMessageUI.Show(SummonTurnRules.AttackReason, ToastMessageUI.MessageType.Warning); return; }
+        { ToastMessageUI.Show(SummonTurnRules.AttackReasonFor(SelectedUnit), ToastMessageUI.MessageType.Warning); return; }
         var profile = BoardActionProfile.For(SelectedUnit);
         if (profile != null && (mode == AttackMode.Skill ? !profile.CanUseSkills : !profile.CanAttack))
         { ToastMessageUI.Show("この駒の行動設定では使用できません", ToastMessageUI.MessageType.Warning); return; }
@@ -271,7 +311,7 @@ public class PlayerMove : TurnState
     /// <summary>ターン終了の共通処理（PlayerAttack のタイマー切れからも呼ばれる）</summary>
     public void ExecuteTurnEnd()
     {
-        if (turnEnded || Turn.IsGameOver) return;
+        if (Turn.Simultaneous?.Enabled == true || turnEnded || Turn.IsGameOver) return;
         if (Turn.CurrentState != this && !(Turn.CurrentState is PlayerAttack attack && attack.move == this)) return;
         turnEnded = true;
         Systems.TimerSystem?.StopTurn();
@@ -370,6 +410,8 @@ public class PlayerMove : TurnState
     private void HandleUndo()
     {
         if (!Context.UndoMoveDown) return;
+        if (Turn.Simultaneous?.Enabled == true)
+        { ToastMessageUI.Show("同時行動中は移動取消を使えません", ToastMessageUI.MessageType.Info); return; }
         if (Systems.MoveUndoSystem == null) return;
         if (!Systems.MoveUndoSystem.CanUndo) return;
 

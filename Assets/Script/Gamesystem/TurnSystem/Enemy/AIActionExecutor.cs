@@ -61,6 +61,24 @@ public class AIActionExecutor
     {
         LastFailureReason = null;
         LastRequestedDestination = action != null ? action.TargetPos : default;
+        var simultaneous = _turnGen?.Simultaneous;
+        if (simultaneous?.Enabled != true) return ExecuteCore(action, board);
+        string reason;
+        bool result = simultaneous.TryCommit(action?.Unit, () => {
+            var vision = _turnGen.Systems.VisionGenerator;
+            if (vision != null && _turnGen.Systems.CrystalSystem != null)
+                vision.VisionPoint(_moveGen.mapcreate, _moveGen, _turnGen.Systems.CrystalSystem);
+            board?.Refresh();
+            return ExecuteCore(action, board);
+        }, out reason);
+        if (!result && LastFailureReason == null) LastFailureReason = reason;
+        return result;
+    }
+
+    bool ExecuteCore(AIAction action, AIBoardState board)
+    {
+        LastFailureReason = null;
+        LastRequestedDestination = action != null ? action.TargetPos : default;
         action?.ResetHousingExecutionAssessment();
         if (action == null) return Fail("action_missing");
         if (board == null) return Fail("board_missing");
@@ -215,18 +233,11 @@ public class AIActionExecutor
             || !_moveGen.mapcreate.CanAttackAcrossTerrain(unit, target.transform.position))) return false;
         if (!_apSystem.CanAct(ActorTeam, APSystem.ActionType.Attack, unit)) return false;
 
-        var prevSelect = _turnGen.Context.SelectUnit;
-        var prevTarget = _battleSystem.Target;
-        try
-        {
-        _turnGen.Context.SelectUnit = unit;
-        _battleSystem.SetTarget(target);
-
         int hpBefore = target.HP;
         int expectedHpLoss = AIActionEvaluator.EstimateEffectiveSpecialDamage(unit, target, board, out var expectedVictim);
         if (expectedVictim != target) expectedHpLoss = 0;
         board.ConsumeAttack(unit);
-        _battleSystem.ProcessDamage(_turnGen);
+        if (!_battleSystem.ProcessDamage(_turnGen, unit, target)) return Fail("attack_revalidation_failed");
 
         int hpAfter = target.HP;
         bool killed = hpAfter <= 0 && target.team != ActorTeam;
@@ -243,8 +254,6 @@ public class AIActionExecutor
 
         RecordAttackLearning(unit, target, hpBefore, hpAfter, killed, expectedHpLoss);
         return true;
-        }
-        finally { _turnGen.Context.SelectUnit = prevSelect; _battleSystem.SetTarget(prevTarget); }
     }
 
     void RecordAttackLearning(Status unit, Status target, int hpBefore, int hpAfter, bool killed, int expectedDmg)
@@ -288,12 +297,11 @@ public class AIActionExecutor
         if (!_apSystem.CanUseSkill(ActorTeam, board.CalcSkillCost(unit, skill))) return false;
         if (action.TargetUnit != null && (!action.TargetUnit.IsAlive || !action.TargetUnit.gameObject.activeInHierarchy)) return false;
         if (!CanUseSkillTarget(action, unit, skill)) return false;
-
-        var prevSelect = _turnGen.Context.SelectUnit;
-        var prevTarget = _battleSystem.Target;
-        try
-        {
-        _turnGen.Context.SelectUnit = unit;
+        if (action.TargetUnit != null && action.TargetUnit != unit
+            && (skill.Target == SkillTarget.AllySingle || skill.Target == SkillTarget.EnemySingle
+                || skill.Target == SkillTarget.EnemyOrBuilding || skill.Target == SkillTarget.LowHPEnemy || skill.Target == SkillTarget.FlyingEnemy)
+            && (!board.GetSkillTargets(unit, skill).Contains(action.TargetUnit)
+                || !_moveGen.mapcreate.CanAttackAcrossTerrain(unit, action.TargetUnit.transform.position))) return false;
 
         bool success = ExecuteSkillByTarget(action, board, unit, skill);
 
@@ -305,8 +313,6 @@ public class AIActionExecutor
         }
 
         return success;
-        }
-        finally { _turnGen.Context.SelectUnit = prevSelect; _battleSystem.SetTarget(prevTarget); }
     }
 
     bool CanUseSkillTarget(AIAction action, Status unit, SkillData skill)
@@ -378,7 +384,6 @@ public class AIActionExecutor
 
         board.ConsumeSkill(unit, skill.APCost);
         int hpBefore = action.TargetUnit.HP;
-        _battleSystem.SetTarget(action.TargetUnit);
         _skillSystem.ExecuteSkill(unit, action.TargetUnit, skill);
         int hpAfter = action.TargetUnit.HP;
         bool killed = hpAfter <= 0;
@@ -515,7 +520,7 @@ public class AIActionExecutor
     bool CanAct(Status unit) => unit != null && unit.IsAlive && unit.gameObject.activeInHierarchy
         && unit.team == ActorTeam && !StatusEffectSystem.IsStunned(unit);
 
-    static int GetSkillCooldown(SkillData skill)
+    public static int GetSkillCooldown(SkillData skill)
     {
         switch (skill.Rarity)
         {

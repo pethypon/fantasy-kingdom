@@ -35,7 +35,7 @@ public partial class SimBoardState
         unit.Position = action.TargetPos;
         unit.CapturedVisionCells = null;
         _occupiedCells.Add(unit.Position);
-        unit.Fatigue += 1 + GameConstants.GetExtraFatiguePerAction(unit.Kind);
+        AddActionFatigue(unit);
 
         ConsumeAP(action.ActorTeam, action.APCost);
         return true;
@@ -47,19 +47,19 @@ public partial class SimBoardState
         var target = GetUnit(action.TargetUnitId);
         if (attacker == null || target == null || !attacker.IsAlive || !target.IsAlive)
             return false;
-        if (attacker.IsStunned || attacker.SummonAttackLocked || attacker.Type == Type.Unit && attacker.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return false;
+        if (attacker.IsStunned || attacker.SummonAttackLocked || !Simultaneous && attacker.Type == Type.Unit && attacker.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return false;
         attacker.SimulationRound = target.SimulationRound = TurnCount;
         if (attacker.ActionProfile != null && (!AttackPatterns.CanAttack(attacker, attacker.Direction,
             target.Position.x - attacker.Position.x, target.Position.z - attacker.Position.z)
             || !CanAttack(attacker, target.Position))) return false;
 
-        if (attacker.Type == Type.Unit) attacker.NormalAttacksThisTurn++;
+        if (!Simultaneous && attacker.Type == Type.Unit) attacker.NormalAttacksThisTurn++;
 
         // シールドチェック
         if (target.HasDamageShield)
         {
             target.RecordNegatedHit();
-            attacker.Fatigue += 1 + GameConstants.GetExtraFatiguePerAction(attacker.Kind);
+            AddActionFatigue(attacker);
             ConsumeAP(action.ActorTeam, action.APCost);
             return true;
         }
@@ -70,7 +70,7 @@ public partial class SimBoardState
         else target.ApplyDamage(damage);
         if (!target.IsAlive) RewardSimulatedDefeat(attacker, target);
         RegisterCrystalAttack(attacker, target, damage > 0);
-        attacker.Fatigue += 1 + GameConstants.GetExtraFatiguePerAction(attacker.Kind);
+        AddActionFatigue(attacker);
 
         // クリスタルシールドチェック (HPが50%以下に初めて到達した場合)
         CheckCrystalShield(target);
@@ -104,7 +104,7 @@ public partial class SimBoardState
 
     bool ApplySummon(SimAction action)
     {
-        if (SummonsThisTurn(action.ActorTeam) >= SummonTurnRules.Limit || IsOccupied(action.TargetPos)) return false;
+        if (!CanSummonNow(action.ActorTeam) || IsOccupied(action.TargetPos)) return false;
 
         if (!CanPaySouls(action.ActorTeam, action.SummonKind) || !CanRecruitInTerritory(action.ActorTeam, action.TargetPos)
             || standardSoulCost > 0 && (!MapTiles.Contains(action.TargetPos) || Mountains.Contains(action.TargetPos) || Water.Contains(action.TargetPos))) return false;
@@ -114,6 +114,8 @@ public partial class SimBoardState
         var newUnit = CreateSimUnitFromKind(action.SummonKind, action.ActorTeam, action.TargetPos, newId);
         newUnit.SummonAttackLocked = true;
         if (action.ActorTeam == Team.Enemy) EnemySummons++; else PlayerSummons++;
+        if (Simultaneous)
+        { if (action.ActorTeam == Team.Enemy) EnemyAvailableSummons--; else PlayerAvailableSummons--; }
         Units.Add(newUnit);
         _occupiedCells.Add(action.TargetPos);
 
@@ -186,6 +188,7 @@ public partial class SimBoardState
             }
         }
 
+        if (Simultaneous) AddActionFatigue(unit);
         unit.SkillCooldown = GetSkillCooldownFromRarity(action.SkillId);
         ConsumeAP(action.ActorTeam, action.APCost);
         return true;

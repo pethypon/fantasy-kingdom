@@ -68,6 +68,7 @@ public sealed class DeveloperPlayerAIController : IDisposable
         }
         else
         {
+            commander?.StopSimultaneous();
             Stop();
             turn.Context.ConsumeUICommand();
             if (turn.CurrentState is PlayerMove)
@@ -88,6 +89,27 @@ public sealed class DeveloperPlayerAIController : IDisposable
         turn.Context.ConsumeUICommand();
     }
 
+    /// <summary>Creates the ordinary player commander without borrowing a player-turn state.</summary>
+    public AICommander EnsureCommander()
+    {
+        if (commander == null)
+        {
+            var s = turn.Systems;
+            commander = new AICommander(turn, s.MoveGenerator, s.AttackGenerator, s.BattleSystem,
+                s.VisionGenerator, s.APSystem, s.UnitSetting, s.CrystalSystem, s.MapCreate,
+                MajorPersonality.Intellect, s.BuildSystem, s.SummonSystem, s.FactionState,
+                s.SkillSystem, s.SubCrystalSystem, ThreatLevel, 15015, Team.Player);
+            commander.RestoreTerritoryState(pendingTerritoryIntel);
+            pendingTerritoryIntel = null;
+            commander.SaveTurnCount = Mathf.Max(0, turn.Context.Turn);
+            commander.RestoreObservedMemory(pendingObservedMemory);
+            pendingObservedMemory = null;
+            commander.RestorePreservationState(pendingPreservation);
+            pendingPreservation = null;
+        }
+        return commander;
+    }
+
     public void PauseForMenu()
     {
         if (steps == null || menuPaused) return;
@@ -98,6 +120,7 @@ public sealed class DeveloperPlayerAIController : IDisposable
 
     public bool Tick(float deltaSeconds)
     {
+        if (turn.Simultaneous?.Enabled == true) return false;
         if (!Enabled || turn.IsGameOver) { Stop(); return false; }
         if (!(turn.CurrentState is PlayerMove move)) { Stop(); return false; }
         if (GameMenuUI.Instance != null && GameMenuUI.Instance.IsOpen) { PauseForMenu(); return true; }
@@ -109,20 +132,7 @@ public sealed class DeveloperPlayerAIController : IDisposable
             elapsed.Restart();
             ClearInteraction();
             var s = turn.Systems;
-            if (commander == null)
-            {
-                commander = new AICommander(turn, s.MoveGenerator, s.AttackGenerator, s.BattleSystem,
-                    s.VisionGenerator, s.APSystem, s.UnitSetting, s.CrystalSystem, s.MapCreate,
-                    MajorPersonality.Intellect, s.BuildSystem, s.SummonSystem, s.FactionState,
-                    s.SkillSystem, s.SubCrystalSystem, ThreatLevel, 15015, Team.Player);
-                commander.RestoreTerritoryState(pendingTerritoryIntel);
-                pendingTerritoryIntel = null;
-                commander.SaveTurnCount = Mathf.Max(0, turn.Context.Turn);
-                commander.RestoreObservedMemory(pendingObservedMemory);
-                pendingObservedMemory = null;
-                commander.RestorePreservationState(pendingPreservation);
-                pendingPreservation = null;
-            }
+            EnsureCommander();
             commander.SearchSliceBudgetMs = 3;
             owner = move;
             budgetSynchronized = false;
@@ -183,6 +193,6 @@ public sealed class DeveloperPlayerAIController : IDisposable
         catch (Exception error) { Debug.LogException(error); }
     }
     public void RestoreUsedFlag(bool used) { WasUsed |= used; turn.MarkDeveloperMatch(used); }
-    public void Dispose() { Enabled = false; Stop(); commander?.ReleaseRuntimeReferences(); pendingPreservation = null; }
+    public void Dispose() { Enabled = false; Stop(); commander?.StopSimultaneous(); commander?.ReleaseRuntimeReferences(); pendingPreservation = null; }
 }
 #endif

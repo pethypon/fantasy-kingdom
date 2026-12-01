@@ -17,39 +17,59 @@ public partial class BattleSystem : MonoBehaviour
 
     // ─── ダメージ発生（入口） ─────────────────────────────────────────
     public void ProcessDamage(TurnGenerator turnGenerator)
+        => ProcessDamageCore(turnGenerator, turnGenerator?.Context.SelectUnit, Target);
+
+    /// <summary>Explicit actor/target transaction. AI never borrows the player's input selection.</summary>
+    public bool ProcessDamage(TurnGenerator generator, Status actor, Status target)
+    {
+        var previousActor = Attacker;
+        var previousTarget = Target;
+        var previousGenerator = turnGenerator;
+        var previousRecipient = actualRecipient;
+        try { return ProcessDamageCore(generator, actor, target); }
+        finally
+        {
+            Attacker = previousActor; Target = previousTarget;
+            turnGenerator = previousGenerator; actualRecipient = previousRecipient;
+        }
+    }
+
+    private bool ProcessDamageCore(TurnGenerator turnGenerator, Status actor, Status target)
     {
         if (turnGenerator == null)
         {
             Debug.LogError("[Battle] TurnGenerator が null です");
-            return;
+            return false;
         }
         this.turnGenerator = turnGenerator;
+        Target = target;
+        Attacker = actor;
 
         if (Target == null)
         {
             Debug.LogWarning("[Battle] Target が null のためダメージ処理をスキップ");
-            return;
+            return false;
         }
-        if (turnGenerator.Context.SelectUnit == null)
+        if (actor == null)
         {
             Debug.LogWarning("[Battle] SelectUnit が null のためダメージ処理をスキップ");
-            return;
+            return false;
         }
-        Attacker = turnGenerator.Context.SelectUnit;
-        if (!Attacker.IsAlive || !Target.IsAlive || (!NeutralFactionSystem.AreHostile(Attacker, Target) && !SpecialSkillRuntime.IsAssassinAllyTarget(Attacker, Target))) return;
-        if (!SpecialSkillRuntime.CanNormalAttackTarget(Attacker, Target)) return;
+
+        if (!Attacker.IsAlive || !Target.IsAlive || (!NeutralFactionSystem.AreHostile(Attacker, Target) && !SpecialSkillRuntime.IsAssassinAllyTarget(Attacker, Target))) return false;
+        if (!SpecialSkillRuntime.CanNormalAttackTarget(Attacker, Target)) return false;
         var terrain = turnGenerator.Systems.MapCreate;
         bool lockedShot = SpecialSkillRuntime.TryGetSniperTarget(Attacker, out var lockedTarget) && lockedTarget == Target;
-        if (!lockedShot && terrain != null && !terrain.CanAttackAcrossTerrain(Attacker, Target.transform.position)) return;
+        if (!lockedShot && terrain != null && !terrain.CanAttackAcrossTerrain(Attacker, Target.transform.position)) return false;
 
         // スタン中は行動不可
         if (StatusEffectSystem.IsStunned(Attacker))
         {
             { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[Battle] {Attacker.kind} はスタン中で行動不可"); }
-            return;
+            return false;
         }
 
-        if (!SpecialSkillRuntime.TryBeginNormalShot(Attacker, out var firedRound)) return;
+        if (!SpecialSkillRuntime.TryBeginNormalShot(Attacker, out var firedRound)) return false;
         NormalAttackTurnRules.Record(Attacker);
         BoardActorAnimation.NotifyAttack(Attacker, Target.transform.position);
         SpecialSkillRuntime.BeginNormalAttack(Attacker);
@@ -65,7 +85,7 @@ public partial class BattleSystem : MonoBehaviour
             { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[Battle] {Target.kind} はシールド中！ ダメージ無効（残り{Target.ShieldTurns}ターン）"); }
             FloatingDamageUI.ShowShield(Target.transform.position);
             BoardActionFeedback.Shield(Target);
-            return;
+            return true;
         }
 
         // ダメージ計算（パッシブスキル補正は DamageCalculator 内で自動適用）
@@ -120,6 +140,7 @@ public partial class BattleSystem : MonoBehaviour
         CheckCrystalShield();
         CheckDeath();
         if (!Attacker.IsAlive) Attacker.HandleDeathIfDead();
+        return true;
     }
 
     // ─── 防御側パッシブ ───────────────────────────────────────────────

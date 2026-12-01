@@ -48,6 +48,18 @@ public partial class SimBoardState
     public int EnemyAP;
     public int PlayerAP;
     public int EnemySummons, PlayerSummons;
+    public bool Simultaneous;
+    public int FatigueMaximum = 3, SummonAPMultiplier = 1;
+    public int EnemyAvailableSummons, PlayerAvailableSummons;
+    public bool CanSummonNow(Team team) => Simultaneous
+        ? (team == Team.Enemy ? EnemyAvailableSummons : PlayerAvailableSummons) > 0
+        : SummonsThisTurn(team) < SummonTurnRules.Limit;
+    int QuoteFatigue(int fatigue) => Simultaneous ? Mathf.Clamp(fatigue,0,FatigueMaximum) : Mathf.Max(0,fatigue);
+    void AddActionFatigue(SimUnit unit)
+    {
+        unit.Fatigue = (int)System.Math.Min(int.MaxValue,(long)unit.Fatigue+1+GameConstants.GetExtraFatiguePerAction(unit.Kind));
+        if (Simultaneous) unit.Fatigue = Mathf.Min(FatigueMaximum,unit.Fatigue);
+    }
     internal CampaignRewards.ArmyBonus ownArmyBonus;
     int defeatSouls, soulCap;
     int recruitmentDepth = MapCreate.TacticalSize;
@@ -134,6 +146,16 @@ public partial class SimBoardState
         state.Units = new List<SimUnit>();
         state.TurnCount = realBoard.TurnCount;
         state.RealActorTeam = realBoard.ActorTeam;
+        var runtime = apSystem != null ? apSystem.GetComponent<TurnGenerator>()?.Simultaneous : null;
+        state.Simultaneous = runtime?.Enabled == true;
+        if (state.Simultaneous)
+        {
+            state.FatigueMaximum = runtime.Settings.fatigueMaximum;
+            state.SummonAPMultiplier = runtime.Settings.summonPolicy == SimultaneousSummonPolicy.DoubleAPUnlimited ? 2 : 1;
+            state.EnemyAvailableSummons = runtime.Settings.summonPolicy == SimultaneousSummonPolicy.DoubleAPUnlimited ? int.MaxValue
+                : apSystem.GetComponent<TurnGenerator>().Systems.SummonSystem.RemainingSummons(realBoard.ActorTeam);
+            state.PlayerAvailableSummons = runtime.Settings.summonPolicy == SimultaneousSummonPolicy.DoubleAPUnlimited ? int.MaxValue : 1;
+        }
         state.EnemySummons = realBoard.SummonsThisTurn;
         var rules = realBoard.PublicRewardSettings;
         if (rules != null)
@@ -280,7 +302,7 @@ public partial class SimBoardState
             IsPrimaryCommander = s.IsPrimaryCommander,
             AssignedSkillId = s.AssignedSkillId,
             SkillCooldown = s.SkillCooldown,
-            SummonAttackLocked = s.SummonAttackLocked,
+            SummonAttackLocked = SummonTurnRules.AttackLocked(s),
             NormalAttacksThisTurn = s.NormalAttacksThisTurn,
             Fatigue = s.Fatigue,
             ShieldTurns = s.kind == Kind.Crystal ? 0 : s.ShieldTurns,
@@ -352,6 +374,8 @@ public partial class SimBoardState
     {
         var copy = SimBoardPool.RentBoard();
         copy.RealActorTeam = RealActorTeam;
+        copy.Simultaneous = Simultaneous; copy.FatigueMaximum = FatigueMaximum; copy.SummonAPMultiplier = SummonAPMultiplier;
+        copy.EnemyAvailableSummons = EnemyAvailableSummons; copy.PlayerAvailableSummons = PlayerAvailableSummons;
         copy.EnemySummonDirection = EnemySummonDirection;
         copy.PlayerSummonDirection = PlayerSummonDirection;
         copy.RecruitmentDefinitions = RecruitmentDefinitions;

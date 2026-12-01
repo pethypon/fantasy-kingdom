@@ -7,6 +7,7 @@ public partial class PlayerAttack : TurnState
 
     public bool AttackSetting;
     public bool AttackSuccess;
+    long simultaneousRevision = -1;
 
     public PlayerAttack(TurnGenerator turn, PlayerMove move, PlayerMove.AttackMode attackmode)
         : base(turn)
@@ -50,7 +51,29 @@ public partial class PlayerAttack : TurnState
 
     public override void Update()
     {
-        if (Context.TurnEndDown)
+        if (Turn.Simultaneous?.Enabled == true)
+        {
+            if (Turn.Simultaneous.Paused) return;
+            if (move.SelectedUnit == null || !move.SelectedUnit.IsAlive)
+            {
+                Reset(); move.Reset(); Systems.UnitPanelUI?.Hide(); Turn.ChangeState(move); return;
+            }
+            if (simultaneousRevision != Turn.Simultaneous.BoardRevision)
+            {
+                simultaneousRevision = Turn.Simultaneous.BoardRevision;
+                move.SelectedUnitPosition = move.SelectedUnit.transform.position;
+                Context.OldCell = move.SelectedUnitPosition;
+                if (fixedSkillMode) { EndFixedSkillTargeting(); BeginFixedSkillTargeting(); }
+                else
+                {
+                    Systems.AttackGenerator.AtkpDestroy();
+                    Systems.AttackGenerator.AttackPointCall(move.SelectedUnit, move.SelectedUnitPosition, move);
+                    if (legacySkillPreview) { EndFixedSkillTargeting(); BeginLegacySkillPreview(); }
+                }
+                Systems.UnitPanelUI?.Refresh();
+            }
+        }
+        if (Turn.Simultaneous?.Enabled != true && Context.TurnEndDown)
         {
             Reset();
             move.ExecuteTurnEnd();
@@ -67,7 +90,7 @@ public partial class PlayerAttack : TurnState
             if (!(Context.SelectSkillDown) && NormalAttackTurnRules.Exhausted(move.SelectedUnit))
             { ToastMessageUI.Show(NormalAttackTurnRules.ExhaustedReason, ToastMessageUI.MessageType.Warning); return; }
         if (SummonTurnRules.ModeBlocked(move.SelectedUnit, Context.SelectSkillDown))
-            { ToastMessageUI.Show(SummonTurnRules.AttackReason, ToastMessageUI.MessageType.Warning); return; }
+            { ToastMessageUI.Show(SummonTurnRules.AttackReasonFor(move.SelectedUnit), ToastMessageUI.MessageType.Warning); return; }
             var profile = BoardActionProfile.For(move.SelectedUnit);
             if (profile != null && (Context.SelectSkillDown ? !profile.CanUseSkills : !profile.CanAttack))
             { ToastMessageUI.Show("この駒の行動設定では使用できません", ToastMessageUI.MessageType.Warning); return; }

@@ -41,14 +41,14 @@ public class APSystem : MonoBehaviour
         if (action == ActionType.Move) return CalcMoveCostPreview(obj, from, to, obj.Fatigue, obj.HasMovedThisTurn, true);
         if (action == ActionType.Attack) return CalcAttackCostPreview(obj, obj.Fatigue, true);
         int cost = BaseCost[action];
-        cost = (int)System.Math.Min(int.MaxValue, (long)cost + Mathf.Max(0, obj.Fatigue));
+        cost = (int)System.Math.Min(int.MaxValue, (long)cost + SimultaneousResourceRules.Fatigue(obj, obj.Fatigue));
         return Mathf.Max(1, cost);
     }
 
     /// <summary>Formal attack quote at projected fatigue; free action tokens are never consumed by a preview.</summary>
     public int CalcAttackCostPreview(Status obj, int fatigue, bool allowAvailableFreeAttack = true)
     {
-        int cost = (int)System.Math.Min(int.MaxValue, (long)BaseAttackCost + Mathf.Max(0, fatigue));
+        int cost = (int)System.Math.Min(int.MaxValue, (long)BaseAttackCost + SimultaneousResourceRules.Fatigue(obj, fatigue));
         cost = SpecialSkillRuntime.AttackAPAdjustment(obj, cost);
         if (allowAvailableFreeAttack && SpecialSkillRuntime.HasFreeAttackAP(obj)) return 0;
         return Mathf.Max(1, cost);
@@ -61,7 +61,7 @@ public class APSystem : MonoBehaviour
         if (SpecialSkillRuntime.HasAssassinPassive(obj)) return SpecialSkillDefinition.AssassinMoveAP;
         var map = mapCreate != null ? mapCreate : obj?.RuntimeSystems?.MapCreate;
         if (map != null && map.Environment.IsCaveConnection(from, to)) return TerrainEnvironmentRuntime.CaveUseAP;
-        int cost = (int)System.Math.Min(int.MaxValue, (long)BaseMoveCost + Mathf.Max(0, fatigue));
+        int cost = (int)System.Math.Min(int.MaxValue, (long)BaseMoveCost + SimultaneousResourceRules.Fatigue(obj, fatigue));
         long movementCost = (long)cost + HeightBonus(obj.kind, from, to);
         movementCost += StatusEffectSystem.GetMoveAPCostBonus(obj);
         // Swift posture is reset by the real owner-turn boundary, not by each projected step.
@@ -75,7 +75,8 @@ public class APSystem : MonoBehaviour
     // ==== AP 判定 ====
     public bool CanAct(Team team, ActionType action, Status obj,
                        Vector3 from = default, Vector3 to = default)
-        => !(action == ActionType.Attack && (SummonTurnRules.AttackLocked(obj) || NormalAttackTurnRules.Exhausted(obj)))
+        => (SimultaneousResourceRules.Runtime(obj)?.Enabled != true || SimultaneousResourceRules.Runtime(obj).CanAct(obj,out _))
+            && !(action == ActionType.Attack && (SummonTurnRules.AttackLocked(obj) || NormalAttackTurnRules.Exhausted(obj)))
             && _factionState.GetAP(team) >= CalcCost(action, obj, from, to);
 
     // ==== AP 消費 + 疲労更新 ====
@@ -87,7 +88,7 @@ public class APSystem : MonoBehaviour
         if (cost == 0 && (action == ActionType.Move || action == ActionType.Attack))
             SpecialSkillRuntime.ConsumeFreeAP(obj, action == ActionType.Move);
         _factionState.ModifyAP(team, -cost);
-        obj.Fatigue += 1 + GameConstants.GetExtraFatiguePerAction(obj.kind);
+        SimultaneousResourceRules.AddFatigue(obj, 1 + GameConstants.GetExtraFatiguePerAction(obj.kind));
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} / {action}  コスト:{cost}  残AP:{_factionState.GetAP(team)}  疲労:{obj.Fatigue}");
     }
 
@@ -98,13 +99,14 @@ public class APSystem : MonoBehaviour
         _factionState.UpdateCitizenAPBonus(team);
         var apData = _factionState.GetAPData(team);
         int prevCurrent = apData.Current;
-        _factionState.ResetAPForTurn(team);
+        if (GetComponent<TurnGenerator>()?.Simultaneous?.Enabled != true) _factionState.ResetAPForTurn(team);
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} AP リセット: Reset={apData.Reset} Plus={apData.Plus} Minus={apData.Minus} → {apData.Current} (前ターン残={prevCurrent})");
     }
 
     // ==== 疲労リセット ====
     public void ResetFatigue(Transform unitParent)
     {
+        if (GetComponent<TurnGenerator>()?.Simultaneous?.Enabled == true) return;
         foreach (Status s in unitParent.GetComponentsInChildren<Status>())
         {
             if (s.type == Type.Unit) s.Fatigue = 0;
@@ -129,7 +131,7 @@ public class APSystem : MonoBehaviour
         int actualCost = CalcSkillCost(apCost, obj);
         OnNonMoveAction?.Invoke(team);
         _factionState.ModifyAP(team, -actualCost);
-        obj.Fatigue += 1 + GameConstants.GetExtraFatiguePerAction(obj.kind);
+        SimultaneousResourceRules.AddFatigue(obj, 1 + GameConstants.GetExtraFatiguePerAction(obj.kind));
         obj.FirstSkillUsedThisTurn = true;
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} / Skill  コスト:{actualCost}(元:{apCost})  残AP:{_factionState.GetAP(team)}  疲労:{obj.Fatigue}");
     }

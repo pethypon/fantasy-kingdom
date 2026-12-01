@@ -205,6 +205,8 @@ public class GameGenerator : MonoBehaviour
         // Step 8: ゲームメニュー
         InitGameMenu(factionState);
 
+        _TurnGenerator.ConfigureSimultaneous(loadData?.HasSimultaneousMode == true ? loadData.Simultaneous : null, loadData != null && !loadData.HasSimultaneousMode);
+
         // Step 9: ロードデータ適用
         if (loadData != null)
         {

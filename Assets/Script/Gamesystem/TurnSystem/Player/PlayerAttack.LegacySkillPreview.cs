@@ -8,7 +8,7 @@ public partial class PlayerAttack
     {
         var caster = move.SelectedUnit;
         if (caster == null || !SkillData.Table.TryGetValue(caster.AssignedSkillId, out var skill)) return;
-        legacySkillPreview = true; specialRange.AddRange(Systems.AttackGenerator.AttackP);
+        legacySkillPreview = true; lastLegacyCell.x = int.MinValue; specialRange.Clear(); specialRange.AddRange(Systems.AttackGenerator.AttackP);
         var host = new GameObject("Skill target range"); specialView = host.AddComponent<SkillTargetRangeView>();
         if (skill.Target == SkillTarget.Self || skill.Target == SkillTarget.SelfArea) PreviewLegacyCell(caster.transform.position, skill);
         else specialView.Show(specialRange, specialEffect);

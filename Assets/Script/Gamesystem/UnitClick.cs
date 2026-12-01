@@ -154,82 +154,123 @@ public class UnitClick : MonoBehaviour
     private void HandleNormalAttackClick(RaycastHit hit)
     {
         AttackTarget = hit.transform.GetComponentInParent<Status>();
-        if (!CanTargetNormalAttack(AttackTarget)) return;
+        TryPlayerNormalAttack(AttackTarget);
+    }
 
-        if (!turnGenerator.Systems.APSystem.CanAct(Team.Player, APSystem.ActionType.Attack, playermove.SelectedUnit))
+    public bool TryPlayerNormalAttack(Status target)
+    {
+        var actor = playermove?.SelectedUnit;
+        if (turnGenerator == null || actor == null || actor.team != Team.Player || turnGenerator.DeveloperPlayerAIEnabled) return false;
+        var simultaneous = turnGenerator.Simultaneous;
+        if (simultaneous?.Enabled == true)
         {
-            ToastMessageUI.Show("AP不足：攻撃できません", ToastMessageUI.MessageType.Warning);
-            return;
+            bool success = simultaneous.TryCommit(actor, () => CommitPlayerNormalAttack(actor, target), out var reason);
+            if (!success && reason != null) ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
+            return success;
         }
+        return CommitPlayerNormalAttack(actor, target);
+    }
 
-        battlesystem.SetTarget(AttackTarget);
+    bool CommitPlayerNormalAttack(Status actor, Status target)
+    {
+        if (actor == null || !actor.IsAlive || target == null || !target.IsAlive || !CanTargetNormalAttack(target)) return false;
+        var systems = turnGenerator.Systems;
+        if (!systems.APSystem.CanAct(Team.Player, APSystem.ActionType.Attack, actor))
+        { ToastMessageUI.Show("AP不足：攻撃できません", ToastMessageUI.MessageType.Warning); return false; }
+        int hpBefore = target.HP;
+        int apBefore = systems.APSystem.GetAP(Team.Player), fatigueBefore = actor.Fatigue;
+        var specialBefore = SpecialSkillRuntime.CopyState(actor.Special);
+        systems.APSystem.Consume(Team.Player, APSystem.ActionType.Attack, actor);
+        if (!systems.BattleSystem.ProcessDamage(turnGenerator, actor, target))
+        {
+            // The formal battle gate can reject a stale crossbow/sniper reservation.
+            // No other command runs inside this synchronous commit.
+            systems.FactionState.SetAP(Team.Player, apBefore); actor.Fatigue = fatigueBefore; actor.Special = specialBefore;
+            return false;
+        }
         playermove.MenuSwitch = false;
-        int hpBefore = AttackTarget.HP;
-        turnGenerator.Systems.APSystem.Consume(Team.Player, APSystem.ActionType.Attack, playermove.SelectedUnit);
-        battlesystem.ProcessDamage(turnGenerator);
-        int dmgDealt = hpBefore - AttackTarget.HP;
-        ActionLogUI.LogAttack(KindNameJP.Get(playermove.SelectedUnit), KindNameJP.Get(AttackTarget), dmgDealt, AttackTarget.HP <= 0);
-        playerattack.AttackSuccess = true;
+        ActionLogUI.LogAttack(KindNameJP.Get(actor), KindNameJP.Get(target), hpBefore - target.HP, target.HP <= 0);
+        if (playerattack != null) playerattack.AttackSuccess = true;
+        return true;
     }
 
     // ---- スキル攻撃クリック処理 ----
     private void HandleSkillClick(RaycastHit hit)
     {
-        SkillData skill = SkillData.Table[playermove.SelectedUnit.AssignedSkillId];
+        var simultaneous = turnGenerator.Simultaneous;
+        if (simultaneous?.Enabled == true)
+        {
+            if (!simultaneous.TryCommit(playermove.SelectedUnit, () => CommitLegacySkillClick(hit), out var reason) && reason != null)
+                ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
+        }
+        else CommitLegacySkillClick(hit);
+    }
+
+    private bool CommitLegacySkillClick(RaycastHit hit)
+    {
+        var actor = playermove?.SelectedUnit;
+        if (actor == null || !actor.IsAlive || actor.team != Team.Player || !AttackPatterns.CanUseSkills(actor)
+            || StatusEffectSystem.IsStunned(actor) || StatusEffectSystem.HasDebuff(actor, StatusEffectType.Seal)) return false;
+        if (!SkillData.Table.TryGetValue(actor.AssignedSkillId, out var skill)) return false;
+        if (turnGenerator.Simultaneous?.Enabled == true && actor.SkillCooldown > 0) return false;
+        if (SpecialSkillRuntime.AttackBlocked(actor)) return false;
+        attackGenerator.SkillAttackPData(actor, actor.transform.position);
         if (SummonTurnRules.SkillBlocked(playermove.SelectedUnit, skill))
-        { ToastMessageUI.Show(SummonTurnRules.AttackReason, ToastMessageUI.MessageType.Warning); return; }
+        { ToastMessageUI.Show(SummonTurnRules.AttackReasonFor(playermove.SelectedUnit), ToastMessageUI.MessageType.Warning); return false; }
 
         // APチェック
         if (!turnGenerator.Systems.APSystem.CanUseSkill(Team.Player, skill.APCost))
         {
             ToastMessageUI.Show("AP不足：スキルを使用できません", ToastMessageUI.MessageType.Warning);
-            return;
+            return false;
         }
 
         // クリック対象の Status を取得
         Status clickTarget = hit.transform.GetComponentInParent<Status>();
+        if (clickTarget != null && (!clickTarget.IsAlive || clickTarget != actor
+            && !turnGenerator.Systems.MapCreate.CanAttackAcrossTerrain(actor,clickTarget.transform.position))) return false;
         // A model's collider may be offset from the actor's board cell.
         Vector3 clickPos = clickTarget != null ? clickTarget.transform.position : hit.transform.position;
 
         // 攻撃ポイント範囲内チェック
         bool isInRange = IsInAttackRangeRounded(attackGenerator.AttackP, clickPos);
-        if (!isInRange) return;
+        if (!isInRange) return false;
 
         switch (skill.Target)
         {
             case SkillTarget.EnemySingle:
-                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return;
+                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return false;
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
 
             case SkillTarget.EnemyOrBuilding:
-                if (clickTarget == null) return;
-                if (!IsVisibleHostile(clickTarget)) return;
-                if (clickTarget.type != Type.Unit && clickTarget.type != Type.Building) return;
+                if (clickTarget == null) return false;
+                if (!IsVisibleHostile(clickTarget)) return false;
+                if (clickTarget.type != Type.Unit && clickTarget.type != Type.Building) return false;
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
 
             case SkillTarget.AllySingle:
-                if (clickTarget == null || clickTarget.team != Team.Player || clickTarget.type != Type.Unit) return;
+                if (clickTarget == null || !clickTarget.IsAlive || clickTarget.team != Team.Player || clickTarget.type != Type.Unit) return false;
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
 
             case SkillTarget.LowHPEnemy:
-                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return;
+                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return false;
                 if (clickTarget.MaxHP <= 0 || (float)clickTarget.HP / clickTarget.MaxHP > 0.5f)
                 {
                     ToastMessageUI.Show("HP50%以下の敵のみ対象です", ToastMessageUI.MessageType.Warning);
-                    return;
+                    return false;
                 }
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
 
             case SkillTarget.FlyingEnemy:
-                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return;
+                if (clickTarget == null || !IsVisibleHostile(clickTarget) || clickTarget.type != Type.Unit) return false;
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
@@ -255,7 +296,7 @@ public class UnitClick : MonoBehaviour
                 break;
 
             default:
-                if (clickTarget == null || !IsVisibleHostile(clickTarget)) return;
+                if (clickTarget == null || !IsVisibleHostile(clickTarget)) return false;
                 AttackTarget = clickTarget;
                 turnGenerator.Systems.SkillSystem.ExecuteSkill(playermove.SelectedUnit, AttackTarget, skill);
                 break;
@@ -264,13 +305,15 @@ public class UnitClick : MonoBehaviour
         playermove.MenuSwitch = false;
         turnGenerator.Systems.APSystem.ConsumeSkill(Team.Player, skill.APCost, playermove.SelectedUnit);
         playerattack.AttackSuccess = true;
+        if (turnGenerator.Simultaneous?.Enabled == true) actor.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill);
 
         // ---- ML観測: プレイヤーのスキル使用をMLシステムに記録 ----
         if (turnGenerator.Systems.AICommander != null)
         {
-            turnGenerator.Systems.AICommander.MLIntegration.ObservePlayerSkill(
+            turnGenerator.Systems.AICommander.MLIntegration?.ObservePlayerSkill(
                 playermove.SelectedUnit, turnGenerator.Context.Turn);
         }
+        return true;
     }
 
     /// <summary>
@@ -303,92 +346,54 @@ public class UnitClick : MonoBehaviour
     // ---- 移動先(MovePoint)クリック時の処理 ----
     private void HandleMovePointClick(Vector3 to)
     {
-        // 移動先クリック確定
-
-        // 凍結・束縛中は移動不可
-        if (playermove.SelectedUnit != null && StatusEffectSystem.IsMovementBlocked(playermove.SelectedUnit))
+        var simultaneous = turnGenerator.Simultaneous;
+        if (simultaneous?.Enabled == true)
         {
-            ToastMessageUI.Show("凍結/束縛中のため移動できません", ToastMessageUI.MessageType.Warning);
-            return;
+            if (!simultaneous.TryCommit(playermove.SelectedUnit, () => CommitMoveDestination(to), out var reason) && reason != null)
+                ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
         }
+        else CommitMoveDestination(to);
+    }
 
-        Vector3 from = turnGenerator.Context.OldCell;           // 移動元（選択時に記録済み）
-        var selected = playermove.SelectedUnit;
-        var map = turnGenerator.Systems.MapCreate;
-        var moves = turnGenerator.Systems.MoveGenerator;
+    // The preview marker is a convenience, never authorization to spend AP.
+    internal bool CommitMoveDestination(Vector3 to)
+    {
+        var selected = playermove?.SelectedUnit;
+        var systems = turnGenerator.Systems;
+        var map = systems.MapCreate;
+        var moves = systems.MoveGenerator;
+        if (selected == null || !selected.IsAlive || selected.team != Team.Player || turnGenerator.Context.SelectUnit != selected) return false;
+        Vector3 from = selected.transform.position;
         moves.UnitPointCore();
-        if (selected == null || !selected.IsAlive || SpecialSkillRuntime.MovementBlocked(selected)
-            || !map.IsLegalMove(selected, from, to) || moves.IsOccupied(moves.Cell(to)))
-        {
-            ToastMessageUI.Show("移動できません：地形または駒の配置が変わりました", ToastMessageUI.MessageType.Warning);
-            return;
-        }
-
-        // ---- APチェック ----
-        if (!turnGenerator.Systems.APSystem.CanAct(Team.Player, APSystem.ActionType.Move, playermove.SelectedUnit, from, to))
-        {
-            ToastMessageUI.Show("AP不足：移動できません", ToastMessageUI.MessageType.Warning);
-            return;
-        }
-
-        // ---- 移動確定 ----
-        Status movedUnit = turnGenerator.Context.SelectUnit;
-
+        if (SpecialSkillRuntime.MovementBlocked(selected) || !map.IsLegalMove(selected, from, to) || moves.IsOccupied(moves.Cell(to)))
+        { ToastMessageUI.Show("移動できません：地形または駒の配置が変わりました", ToastMessageUI.MessageType.Warning); return false; }
+        if (!systems.APSystem.CanAct(Team.Player, APSystem.ActionType.Move, selected, from, to))
+        { ToastMessageUI.Show("AP不足：移動できません", ToastMessageUI.MessageType.Warning); return false; }
+        turnGenerator.Context.OldCell = from;
         if (map.Environment.IsCaveMove(from, to))
         {
-            if (!map.Environment.TryBeginCaveTransit(movedUnit, to, turnGenerator.Context.Turn, turnGenerator.Systems)) return;
-            turnGenerator.Systems.APSystem.Consume(Team.Player, APSystem.ActionType.Move, movedUnit, from, to);
-            turnGenerator.Systems.MoveUndoSystem?.Clear();
-            playermove.Reset(); moves.MoveReset(); turnGenerator.Systems.RefreshVision(); return;
+            if (!map.Environment.TryBeginCaveTransit(selected, to, turnGenerator.Context.Turn, systems)) return false;
+            systems.APSystem.Consume(Team.Player, APSystem.ActionType.Move, selected, from, to);
+            systems.MoveUndoSystem?.Clear();
+            playermove.Reset(); moves.MoveReset(); systems.RefreshVision(); return true;
         }
-
-        // ---- Undo用に移動コストを事前計算・記録 ----
-        int moveCost = turnGenerator.Systems.APSystem.CalcCost(APSystem.ActionType.Move, playermove.SelectedUnit, from, to);
-        if (turnGenerator.Systems.MoveUndoSystem != null)
-            turnGenerator.Systems.MoveUndoSystem.Record(movedUnit, from, to, moveCost);
-
-        turnGenerator.Systems.APSystem.Consume(Team.Player, APSystem.ActionType.Move, playermove.SelectedUnit, from, to);
-        turnGenerator.Context.SelectUnit.transform.position = to;
-        turnGenerator.Context.NewCell = turnGenerator.Context.SelectUnit.transform.position;
-        turnGenerator.Systems.MoveGenerator.MoveUpdate(turnGenerator.Context.OldCell, turnGenerator.Context.NewCell);
-        turnGenerator.Systems.MoveGenerator.MoveReset();
-
-        // ---- AP消費（移動コスト） ----
-        movedUnit.HasMovedThisTurn = true;
-        SpecialSkillRuntime.OnMoved(movedUnit, from, to, turnGenerator.Systems);
-        if (!movedUnit.IsAlive)
-        {
-            playermove.Reset();
-            turnGenerator.Systems.MoveGenerator.MoveReset();
-            turnGenerator.Systems.UnitPanelUI?.Hide();
-            turnGenerator.Systems.RefreshVision();
-            return;
-        }
-
-        // ---- アクションログ ----
-        ActionLogUI.LogMove(KindNameJP.Get(movedUnit), from, to);
-
-        // ---- ML観測: プレイヤーの移動をMLシステムに記録 ----
-        if (turnGenerator.Systems.AICommander != null)
-        {
-            var ml = turnGenerator.Systems.AICommander.MLIntegration;
-            Vector3 ecPos = turnGenerator.Systems.CrystalSystem.ECP;
-            ml.ObservePlayerMove(movedUnit, from, to, ecPos, turnGenerator.Context.Turn);
-        }
-
-        // 移動後もユニットを選択状態に保持（攻撃など連続行動を可能に）
+        int moveCost = systems.APSystem.CalcCost(APSystem.ActionType.Move, selected, from, to);
+        if (turnGenerator.Simultaneous?.Enabled != true) systems.MoveUndoSystem?.Record(selected, from, to, moveCost);
+        systems.APSystem.Consume(Team.Player, APSystem.ActionType.Move, selected, from, to);
+        selected.transform.position = to;
+        turnGenerator.Context.NewCell = to;
+        moves.MoveUpdate(from, to); moves.MoveReset();
+        selected.HasMovedThisTurn = true;
+        SpecialSkillRuntime.OnMoved(selected, from, to, systems);
+        if (!selected.IsAlive)
+        { playermove.Reset(); systems.UnitPanelUI?.Hide(); systems.RefreshVision(); return true; }
+        ActionLogUI.LogMove(KindNameJP.Get(selected), from, to);
+        var ml = systems.AICommander?.MLIntegration;
+        if (ml != null) ml.ObservePlayerMove(selected, from, to, systems.CrystalSystem.ECP, turnGenerator.Context.Turn);
         turnGenerator.Context.OldCell = to;
-        playermove.ClickedUnit = null;
-        playermove.SelectedUnitPosition = to;
-        playermove.MenuSwitch = true;
-
-        turnGenerator.Systems.RefreshVision();
-
-        // 移動後の位置で移動範囲を再表示
-        turnGenerator.Systems.MoveGenerator.MoveCore(movedUnit, to);
-
-        if (turnGenerator.Systems.UnitPanelUI != null)
-            turnGenerator.Systems.UnitPanelUI.Refresh();
+        playermove.ClickedUnit = null; playermove.SelectedUnitPosition = to; playermove.MenuSwitch = true;
+        systems.RefreshVision(); moves.MoveCore(selected, to); systems.UnitPanelUI?.Refresh();
+        return true;
     }
 
     // ---- プレイヤーユニット再選択時の処理 ----
@@ -427,9 +432,12 @@ public class UnitClick : MonoBehaviour
     {
         var generator = turnGenerator?.Systems?.AttackGenerator ?? attackGenerator;
         var attacker = turnGenerator?.Context?.SelectUnit ?? generator?.TargetUnit;
-        return generator != null && target != null && SpecialSkillRuntime.CanNormalAttackTarget(attacker, target)
-            && (IsVisibleHostile(target) || SpecialSkillRuntime.IsAssassinAllyTarget(attacker, target))
-            && IsInAttackRange(generator.AttackP, target.transform.position);
+        if (generator == null || attacker == null || target == null || !SpecialSkillRuntime.CanNormalAttackTarget(attacker,target)) return false;
+        if (SpecialSkillRuntime.TryGetSniperTarget(attacker,out var locked) && locked == target) return true;
+        if (!(IsVisibleHostile(target) || SpecialSkillRuntime.IsAssassinAllyTarget(attacker,target))) return false;
+        Vector3 offset = target.transform.position - attacker.transform.position;
+        return AttackPatterns.CanAttack(attacker,attacker.direction,offset.x,offset.z)
+            && turnGenerator.Systems.MapCreate.CanAttackAcrossTerrain(attacker,target.transform.position);
     }
 
     // ---- LINQ排除: 攻撃範囲内判定 ----

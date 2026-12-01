@@ -17,7 +17,7 @@ public partial class PlayerAttack
         bool legacyImmediate = !fixedSkill && SkillData.Table.TryGetValue(caster.AssignedSkillId, out legacy)
             && (legacy.Target == SkillTarget.Self || legacy.Target == SkillTarget.SelfArea);
         if (!fixedSkill && !legacyImmediate) return false;
-        if (SummonTurnRules.ModeBlocked(caster, true)) return RejectSkillCommand(SummonTurnRules.AttackReason);
+        if (SummonTurnRules.ModeBlocked(caster, true)) return RejectSkillCommand(SummonTurnRules.AttackReasonFor(caster));
         var profile = BoardActionProfile.For(caster);
         if (profile != null && !profile.CanUseSkills) return RejectSkillCommand("この駒の行動設定では使用できません");
         if (legacyImmediate) return UseAutomaticLegacySkill(caster, legacy, systems, move);
@@ -60,12 +60,28 @@ public partial class PlayerAttack
 
     static bool UseAutomaticLegacySkill(Status caster, SkillData skill, GameSystems systems, PlayerMove move)
     {
-        if (SummonTurnRules.SkillBlocked(caster, skill)) return RejectSkillCommand(SummonTurnRules.AttackReason);
+        var simultaneous = systems?.TurnGenerator?.Simultaneous;
+        if (simultaneous?.Enabled == true && !simultaneous.IsCommitting)
+        {
+            if (!simultaneous.TryCommit(caster, () => UseAutomaticLegacySkillCore(caster, skill, systems, move), out var reason))
+                return RejectSkillCommand(reason ?? "スキルを使用できません");
+            return true;
+        }
+        UseAutomaticLegacySkillCore(caster, skill, systems, move);
+        return true; // This return describes handled input, not a successful game transaction.
+    }
+    static bool RejectSkillCommit(string reason)
+    { ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning); return false; }
+
+    static bool UseAutomaticLegacySkillCore(Status caster, SkillData skill, GameSystems systems, PlayerMove move)
+    {
+        if (SummonTurnRules.SkillBlocked(caster, skill)) return RejectSkillCommit(SummonTurnRules.AttackReasonFor(caster));
+        if (systems.TurnGenerator.Simultaneous?.Enabled == true && caster.SkillCooldown > 0) return false;
         if (systems.SkillSystem == null || systems.APSystem == null || !AttackPatterns.CanUseSkills(caster)
             || SpecialSkillRuntime.AttackBlocked(caster) || StatusEffectSystem.IsStunned(caster)
-            || StatusEffectSystem.HasDebuff(caster, StatusEffectType.Seal)) return RejectSkillCommand("スキルを使用できない状態です");
+            || StatusEffectSystem.HasDebuff(caster, StatusEffectType.Seal)) return RejectSkillCommit("スキルを使用できない状態です");
         int cost = systems.APSystem.CalcSkillCost(skill.APCost, caster);
-        if (!systems.APSystem.CanUseSkill(caster.team, cost)) return RejectSkillCommand("AP不足：スキルを使用できません");
+        if (!systems.APSystem.CanUseSkill(caster.team, cost)) return RejectSkillCommit("AP不足：スキルを使用できません");
         List<Status> allies = null, enemies = null;
         if (skill.Target == SkillTarget.SelfArea)
         {
@@ -85,7 +101,7 @@ public partial class PlayerAttack
             }
             bool support = skill.FixedHeal > 0 || skill.GrantBuff != BuffType.None || skill.SpecialEffect == "LastSignal";
             if (!(support && allies.Count > 0) && !(skill.Multiplier > 0 && enemies.Count > 0))
-                return RejectSkillCommand("効果範囲内に対象がいません");
+                return RejectSkillCommit("効果範囲内に対象がいません");
         }
         systems.APSystem.ConsumeSkill(caster.team, skill.APCost, caster);
         if (skill.Target == SkillTarget.Self) systems.SkillSystem.ExecuteSkill(caster, caster, skill);
@@ -99,6 +115,7 @@ public partial class PlayerAttack
                 foreach (var ally in allies) StatusEffectSystem.ApplyBuff(ally, BuffType.Offensive);
             else systems.SkillSystem.ExecuteAreaSupportSkill(caster, skill, allies);
         }
+        if (systems.TurnGenerator.Simultaneous?.Enabled == true) caster.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill);
         RestoreSkillSelection(caster, systems, move);
         return true;
     }
