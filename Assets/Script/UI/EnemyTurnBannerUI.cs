@@ -91,6 +91,7 @@ public class EnemyTurnBannerUI : MonoBehaviour
     /// <summary>敵ターンバナーを表示する</summary>
     public static void Show(TurnGenerator turn = null)
     {
+        if (turn?.Simultaneous?.Enabled == true) { Hide(); return; }
         if (Instance == null) return;
         Instance._turn = turn;
         Instance._shownAt = Time.unscaledTime;

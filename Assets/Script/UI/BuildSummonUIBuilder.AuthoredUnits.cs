@@ -50,8 +50,8 @@ public partial class BuildSummonUIBuilder
         return (button, title, cost);
     }
 
-    static string SummonTitle(string displayName, UnitData data)
-        => data != null ? data.DisplayName + "  AP:" + data.costAP : displayName;
+    string SummonTitle(string displayName, UnitData data)
+        => data != null ? data.DisplayName + "  AP:" + (summonSystem != null ? summonSystem.SummonAPCost(data) : data.costAP) : displayName;
 
     void RefreshSummonRow(Button button, Image background, TextMeshProUGUI title,
         TextMeshProUGUI cost, UnitData data, string displayName)
@@ -101,11 +101,11 @@ public partial class BuildSummonUIBuilder
     {
         if (data == null) return "召喚データ未登録";
         if (cachedFactionState == null) return "準備中";
-        if (summonSystem != null && summonSystem.RemainingSummons(Team.Player) == 0) return SummonTurnRules.LimitReason;
+        if (summonSystem != null && summonSystem.RemainingSummons(Team.Player) == 0) return summonSystem.SummonLimitReason(Team.Player);
         var rewards = summonSystem?.Rewards;
         if (rewards != null && rewards.player.souls < rewards.Cost(data)) return "魂不足";
         if (!data.AvailableFor(Team.Player)) return "この陣営では召喚不可";
-        if (cachedFactionState.GetAP(Team.Player) < data.costAP) return "行動ポイント不足";
+        if (cachedFactionState.GetAP(Team.Player) < (summonSystem != null ? summonSystem.SummonAPCost(data) : data.costAP)) return "行動ポイント不足";
         var resources = cachedFactionState.PlayerResources;
         if (resources.Wood < data.costWood) return "木材不足";
         if (resources.Stone < data.costStone) return "石材不足";

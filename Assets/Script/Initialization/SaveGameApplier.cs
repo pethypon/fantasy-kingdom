@@ -62,7 +62,7 @@ public static class SaveGameApplier
         mapCreate?.Environment.Restore(data.Environment);
 
         // ターン数復元（PlayerStart.Entry()でTurn++されるので1引く）
-        turnGen.Context.Turn = data.Turn - 1;
+        turnGen.Context.Turn = data.HasSimultaneousMode ? data.Turn : data.Turn - 1;
         turnGen.Context.ResumeSavedPlayerTurn = true;
         (summonSystem != null ? summonSystem : turnGen.Systems.SummonSystem)?.RestoreTurnRules(data.SummonTurn);
 

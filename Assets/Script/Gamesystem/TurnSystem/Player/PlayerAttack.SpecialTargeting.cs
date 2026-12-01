@@ -158,8 +158,7 @@ public partial class PlayerAttack
         {
             if (!SpecialSkillRuntime.CanNormalAttackTarget(caster, target) || !Systems.APSystem.CanAct(Team.Player, APSystem.ActionType.Attack, caster))
             { ToastMessageUI.Show("射撃できないか、APが不足しています", ToastMessageUI.MessageType.Warning); return false; }
-            Systems.APSystem.Consume(Team.Player, APSystem.ActionType.Attack, caster);
-            Systems.BattleSystem.SetTarget(target); Systems.BattleSystem.ProcessDamage(Turn);
+            if (!Systems.UnitClick.TryPlayerNormalAttack(target)) return false;
         }
         else
         {

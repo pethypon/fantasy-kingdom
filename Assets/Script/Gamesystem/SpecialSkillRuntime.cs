@@ -59,7 +59,7 @@ public static partial class SpecialSkillRuntime
         if (reason != null) return false;
         if (caster == null || !caster.IsAlive || caster.type != Type.Unit) { reason = "駒が行動できません"; return false; }
         if (SummonTurnRules.AttackLocked(caster) && (SummonTurnRules.IsAttackSkill(definition.ability) || IsSpiritOrShieldSkill(definition.ability)))
-        { reason = SummonTurnRules.AttackReason; return false; }
+        { reason = SummonTurnRules.AttackReasonFor(caster); return false; }
         if (definition.IsPassive) { reason = "常時能力です"; return false; }
         if (caster.RuntimeSystems?.MapCreate?.Environment?.IsInCaveTransit(caster) == true) { reason = "洞窟を移動中です"; return false; }
         if (StatusEffectSystem.IsStunned(caster) || !AttackPatterns.CanUseSkills(caster) || StatusEffectSystem.HasDebuff(caster, StatusEffectType.Seal)) { reason = "スキルを使用できない状態です"; return false; }
@@ -79,6 +79,19 @@ public static partial class SpecialSkillRuntime
     }
 
     public static bool TryExecute(SpecialSkillCommand command, GameSystems systems, out string reason)
+    {
+        var simultaneous = systems?.TurnGenerator?.Simultaneous;
+        if (simultaneous?.Enabled == true && !simultaneous.IsCommitting)
+        {
+            string actionReason = null;
+            bool used = simultaneous.TryCommit(command?.Caster, () => TryExecuteCore(command, systems, out actionReason), out reason);
+            if (!used && actionReason != null) reason = actionReason;
+            return used;
+        }
+        return TryExecuteCore(command, systems, out reason);
+    }
+
+    static bool TryExecuteCore(SpecialSkillCommand command, GameSystems systems, out string reason)
     {
         var caster = command?.Caster;
         if (!CanUse(caster, systems, command?.BerserkerStage ?? 0, out reason) || !IsLegalTarget(caster, command.Target, out reason)) return false;

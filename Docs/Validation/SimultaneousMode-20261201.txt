@@ -1,0 +1,210 @@
+Fantasy Kingdom 同時行動制 実装・検証結果（2026-12-01）
+
+入力仕様: 添付本文はv0.1。ユーザーが直接指定したv0.2差分を優先。
+既定: 同時行動ON、共通30秒、AP毎秒2（陣営上限まで）、疲労最大3・5秒ごと1回復。
+通常攻撃回数制限は同時行動で廃止。旧ターン制は保存/設定で維持。
+召喚: 陣営共有15秒間隔 / AP2倍・回数上限なしを設定で比較。
+両方式とも召喚直後の通常/攻撃スキル/特殊攻撃は15秒待機。
+召喚に必要な魂・資源・合法配置、その他の戦闘/地形/視界は既存処理を使用。
+
+設定: 開発スタジオ > ゲームの全設定 > 同時行動・AP回復・召喚方式。
+Asset: Assets/Resources/GameContent/SimultaneousSettings.asset
+enabled=falseで新規ゲームを旧ターン制へ。試合途中切替は非対応。
+モード/時計/小数秒/駒待機/召喚待機を保存。旧v0〜v14は旧モードとしてv15へ移行。
+メニュー/報酬中は時計と確定停止。各自軍ターン処理は共通ラウンドごと一度。
+ラウンドごとのAP・疲労全快はv0.2の連続回復を優先して行わない。
+
+実行環境: Unity 6000.3.8f1、Windows、Core i5-12400F(6C/12T)、RAM15.7GiB、RTX4060。
+ネイティブEditor batch Play Mode、640x480、Ultra、seed12345。
+Editorは既存RuntimeFrameBudgetの仕様でbatch時にFPS制限しない。
+Profiler Main ThreadとGC Allocated In Frameを記録。表示FPS/GPU/入力遅延とは区別。
+
+確認済み: コンパイル本体/Editor/Release、AP/疲労18項目、実召喚61項目、
+手動操作ガード、実マウスポインタと物理Rayによる移動マーカークリック、同セル争奪で後続無消費、
+明示actor/target戦闘、AI行動後の選択保持、無効/死亡/範囲外への不成立、
+メニュー停止、実ファイル保存とロード適用（AP/収入の二重付与なし）、保存互換144項目。
+召喚/競合/攻撃テストは明示的なテスト資源と一時駒を使用した契約テスト。
+通常対戦のバランス測定としては扱わない。
+
+残る検証限界:
+- AI初回準備はコールド時約160ms。2msは目標でありハード保証ではない。
+- 実対戦中の体感、人間による操作性評価は未検証。5対5/10対10は合法な追加配置の別試験で比較。
+- ProfilerはEditor込み。60FPS達成やStandaloneのP95を保証する測定ではない。
+- AI先読みは時間進行の簡易スナップショット。実際の合法性・費用は確定直前に再検証。
+- 第三勢力は境界開始処理を先行し、行動列を非ブロッキングで進行。低FPS時の列は最大8ラウンドで背圧。
+- 墓地/新20遺物など前回未完成の変更は本件と切り離してGit stashへ保全。本件では独断で有効化しない。
+
+比較・連続試験の最終結果は以下の実測ファイルを参照。確定:
+legacy-baseline/result.txt
+double-ap/result.txt
+cooldown-soak/result.txt
+
+最終検証: コンパイル 本体/Editor/Release成功。Windows x64ビルド Succeeded / errors=0 / warnings=0。
+ただしEditor終了時に既存のJobTempAlloc残存警告がある。原因は本件で特定していない。
+報酬UIのクリックと複数停止理由、実際の指揮官死亡による終局を含む追加10チェックもPASS。
+S17: 611.30秒の実時間、ゲーム内610.51秒、ROUND21、双方合計761成功行動、1試合、実行時例外0。
+メモリの経時読取: 開始約3分でworking set1,349,218,304B、5分1,345,208,320B、9分1,307,693,056B。
+これはリーク不存在の証明ではない。通常プレイ・Profilerを含む継続監視は必要。
+長時間試験の性能サンプルは最大1,000,000フレームで打ち切り。試合自体は610秒以上継続。
+通常編成と召喚2方式のseedは12345。規模別4試験の実際のseedは23456（初期ログ見出しの固定12345表記は後で修正）。
+各モードは実時間の行動頻度とラウンド数が異なる。CPU比較は設計どおり進む対戦の測定であり、同一戦況・同一行動数の純粋なアルゴリズム比較ではない。
+規模別試験は各30秒、王を含む5対5/10対10を合法な空き自領地へテスト専用に追加、費用なしで配置。通常開始編成のバランス結果ではない。
+
+CPU実測（Profiler Main Thread、ms、Editor含む）
+条件 | 中央値 | P95 | P99 | 例外
+legacy-baseline | 3.625 | 7.565 | 12.646 | 0
+
+[legacy-baseline]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Legacy
+frames=14916 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=3.62549999999828 p95=7.55669999999498 p99=12.7345999999946
+Runtime tick CPU ms: median=0 p95=0 p99=0
+Both AI CPU ms per sample: median=0 p95=0 p99=0
+Profiler Main Thread ms: available=True median=3.6247 p95=7.5653 p99=12.6456
+Profiler GC allocated bytes (includes editor/test): available=True total=1555850463
+AI maximum slices ms: enemy=0 player=0
+GameElapsed=0 wallSegment=60.0170727
+playerSuccess=0 enemySuccess=0 commonRound=80
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+double-ap | 0.479 | 0.609 | 0.757 | 0
+
+[double-ap]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=DoubleAPUnlimited
+frames=118647 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=0.480099999997208 p95=0.610100000002944 p99=0.757199999998903
+Runtime tick CPU ms: median=0.0012 p95=0.0014 p99=0.0018
+Both AI CPU ms per sample: median=9.99999999748979E-05 p95=0.000199999999949796 p99=0.000200000000063483
+Profiler Main Thread ms: available=True median=0.4793 p95=0.6089 p99=0.7568
+Profiler GC allocated bytes (includes editor/test): available=True total=1209006818
+AI maximum slices ms: enemy=160.6728 player=49.5601
+GameElapsed=60.5515143121302 wallSegment=60.151168
+playerSuccess=46 enemySuccess=44 commonRound=3
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+cooldown-soak | 0.489 | 0.636 | 0.781 | 0
+
+[cooldown-soak]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Cooldown
+frames=1000000 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=0.490200000001551 p95=0.637600000004568 p99=0.782500000013897
+Runtime tick CPU ms: median=0.0012 p95=0.0015 p99=0.0021
+Both AI CPU ms per sample: median=0.000100000000202272 p95=0.000200000000404543 p99=0.00029999999969732
+Profiler Main Thread ms: available=True median=0.4893 p95=0.6359 p99=0.7815
+Profiler GC allocated bytes (includes editor/test): available=True total=10073675703
+AI maximum slices ms: enemy=160.9347 player=61.9067
+GameElapsed=610.509804895875 wallSegment=611.3032102
+playerSuccess=347 enemySuccess=414 commonRound=21
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+scale-5-legacy | 3.562 | 6.343 | 9.454 | 0
+
+[scale-5-legacy]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Legacy
+scaleFixture=5
+frames=7827 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=3.56399999999724 p95=6.34940000000128 p99=9.46469999999877
+Runtime tick CPU ms: median=0 p95=0 p99=0
+Both AI CPU ms per sample: median=0 p95=0 p99=0
+Profiler Main Thread ms: available=True median=3.562 p95=6.3429 p99=9.4543
+Profiler GC allocated bytes (includes editor/test): available=True total=726985880
+AI maximum slices ms: enemy=0 player=0
+GameElapsed=0 wallSegment=30.0106982
+playerSuccess=0 enemySuccess=0 commonRound=49
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+scale-5-simultaneous | 0.496 | 0.598 | 0.791 | 0
+
+[scale-5-simultaneous]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Cooldown
+scaleFixture=5
+frames=56572 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=0.497100000000472 p95=0.598600000003557 p99=0.793399999999167
+Runtime tick CPU ms: median=0.0011 p95=0.0013 p99=0.0018
+Both AI CPU ms per sample: median=9.99999999748979E-05 p95=0.000200000000006639 p99=0.000200000000063483
+Profiler Main Thread ms: available=True median=0.4961 p95=0.5979 p99=0.7912
+Profiler GC allocated bytes (includes editor/test): available=True total=584506704
+AI maximum slices ms: enemy=190.4388 player=48.6455
+GameElapsed=30.6381651418051 wallSegment=30.0648673
+playerSuccess=22 enemySuccess=23 commonRound=2
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+scale-10-legacy | 3.140 | 12.147 | 18.355 | 0
+
+[scale-10-legacy]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Legacy
+scaleFixture=10
+frames=7241 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=3.14510000000112 p95=12.1613999999965 p99=18.4669
+Runtime tick CPU ms: median=0 p95=0 p99=0
+Both AI CPU ms per sample: median=0 p95=0 p99=0
+Profiler Main Thread ms: available=True median=3.1402 p95=12.1474 p99=18.3545
+Profiler GC allocated bytes (includes editor/test): available=True total=586415131
+AI maximum slices ms: enemy=0 player=0
+GameElapsed=0 wallSegment=30.2824169
+playerSuccess=0 enemySuccess=0 commonRound=156
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+scale-10-simultaneous | 0.525 | 0.618 | 0.773 | 0
+
+[scale-10-simultaneous]
+Unity 6000.3.8f1; resolution=640x480; quality=Ultra
+mode=Cooldown
+scaleFixture=10
+frames=53064 matches=1 exceptionsOrErrors=0
+Editor update interval ms (includes Editor/render waiting): median=0.526200000001253 p95=0.618400000000463 p99=0.77659999999824
+Runtime tick CPU ms: median=0.0011 p95=0.0013 p99=0.0017
+Both AI CPU ms per sample: median=9.99999999748979E-05 p95=0.000200000000006639 p99=0.000200000000063483
+Profiler Main Thread ms: available=True median=0.5253 p95=0.6181 p99=0.7731
+Profiler GC allocated bytes (includes editor/test): available=True total=551301159
+AI maximum slices ms: enemy=161.9436 player=41.8359
+GameElapsed=30.5678862029454 wallSegment=30.0632655
+playerSuccess=23 enemySuccess=23 commonRound=2
+Test uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.
+
+実画面: scale-5/10各ディレクトリのsimultaneous-1280x800.png、最終表示はfinal-visual-contracts/。
+未測定: 製品版GPU/FPS、端末入力から論理確定までの実測遅延、視界再構築回数、実プレイヤーによる操作感。
+初回AI準備スパイクは通常約160ms、5対5では約190ms。2msのハード保証は達成していない。
+
+主な変更ファイル（追跡済み差分）:
+Assets/Editor/GameDevelopmentStudioWindow.AllSettings.cs
+Assets/Script/GameGenerator.cs
+Assets/Script/Gamesystem/BattleSystem.cs
+Assets/Script/Gamesystem/BuildSystem.cs
+Assets/Script/Gamesystem/NormalAttackTurnRules.cs
+Assets/Script/Gamesystem/SpecialSkillRuntime.cs
+Assets/Script/Gamesystem/SummonSystem.cs
+Assets/Script/Gamesystem/SummonTurnRules.cs
+Assets/Script/Gamesystem/ThirdFaction/ThirdFactionTacticalAI.cs
+Assets/Script/Gamesystem/TurnSystem/DeveloperPlayerAIController.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/AIActionExecutor.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/SimActionGenerator.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/SimBoardState.Actions.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/SimBoardState.Combat.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/SimBoardState.Turn.cs
+Assets/Script/Gamesystem/TurnSystem/Enemy/SimBoardState.cs
+Assets/Script/Gamesystem/TurnSystem/Player/APSystem.cs
+Assets/Script/Gamesystem/TurnSystem/Player/PlayerAttack.LegacySkillPreview.cs
+Assets/Script/Gamesystem/TurnSystem/Player/PlayerAttack.SkillCommands.cs
+Assets/Script/Gamesystem/TurnSystem/Player/PlayerAttack.SpecialTargeting.cs
+Assets/Script/Gamesystem/TurnSystem/Player/PlayerAttack.cs
+Assets/Script/Gamesystem/TurnSystem/Player/PlayerMove.cs
+Assets/Script/Gamesystem/TurnSystem/TurnGenerator.cs
+Assets/Script/Gamesystem/TurnSystem/TurnStartHelper.cs
+Assets/Script/Gamesystem/UnitClick.cs
+Assets/Script/Initialization/SaveGameApplier.cs
+Assets/Script/SaveLoad/SaveCheckpoint.cs
+Assets/Script/SaveLoad/SaveSystem.Collect.cs
+Assets/Script/SaveLoad/SaveSystem.DataTypes.cs
+Assets/Script/SaveLoad/SaveSystem.Migration.cs
+Assets/Script/SaveLoad/SaveSystem.Validation.cs
+Assets/Script/SaveLoad/SaveSystem.cs
+Assets/Script/UI/BuildSummonUIBuilder.AuthoredUnits.cs
+Assets/Script/UI/EnemyTurnBannerUI.cs
+Assets/Script/UI/GameManualUI.cs
+Assets/Script/UI/InputHintUI.cs
+Assets/Script/UI/MoveUndoSystem.cs
+Assets/Script/UI/TopBarUI.cs
+Assets/Script/UI/UnitPanelUI.SpecialSkills.cs
+Assets/Script/UI/UnitPanelUI.cs
+新規: SimultaneousSettings.cs/asset、SimultaneousResourceRules.cs、SimultaneousRuntime.cs、AICommander.Simultaneous.cs、Tests~/Simultaneous*.cs。

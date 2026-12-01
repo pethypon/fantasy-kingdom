@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 38612d6cbebc4eb1992b924964990370, type: 3}
+  m_Name: SimultaneousSettings
+  m_EditorClassIdentifier:
+  enabled: 1
+  roundSeconds: 30
+  aiActionIntervalSeconds: 0.75
+  aiReactionDelaySeconds: 0.75
+  unitActionIntervalSeconds: 0.4
+  aiDecisionTickSeconds: 0.5
+  aiTacticalTickSeconds: 2
+  aiStrategicTickSeconds: 5
+  aiEconomyTickSeconds: 10
+  aiFrameBudgetMs: 2
+  apPerSecond: 2
+  fatigueMaximum: 3
+  fatigueRecoverySeconds: 5
+  summonPolicy: 0
+  summonCooldownSeconds: 15
+  summonAttackLockSeconds: 15

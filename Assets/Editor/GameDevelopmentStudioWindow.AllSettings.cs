@@ -56,6 +56,7 @@ public sealed partial class GameDevelopmentStudioWindow
         settingSearch = EditorGUILayout.TextField("設定を検索", settingSearch);
         settingGroup = EditorGUILayout.Popup("分類", settingGroup, SettingGroups);
         if (GUILayout.Button("共通戦闘・召喚・クリスタル")) SelectSetting(EnsureGameplayTuning());
+        if (GUILayout.Button("同時行動・AP回復・召喚方式")) SelectSetting(EnsureSimultaneousSettings());
         if (GUILayout.Button("選択中の部品・マテリアルを編集")) SelectSetting(Selection.activeObject);
         if (GUILayout.Button("Unityの詳細設定（描画・音・入力）")) SettingsService.OpenProjectSettings();
         EditorGUILayout.LabelField("設定データ " + allSettings.Count + " 件", EditorStyles.miniLabel);
@@ -73,6 +74,15 @@ public sealed partial class GameDevelopmentStudioWindow
         try { EditorGUIUtility.labelWidth = Mathf.Clamp((position.width - 300) * .55f, 200, 360); DrawSettingDetails(); }
         finally { EditorGUIUtility.labelWidth = oldLabelWidth; }
         EditorGUILayout.EndScrollView(); EditorGUILayout.EndHorizontal();
+    }
+    internal static SimultaneousSettings EnsureSimultaneousSettings()
+    {
+        const string path = "Assets/Resources/GameContent/SimultaneousSettings.asset";
+        var asset = AssetDatabase.LoadAssetAtPath<SimultaneousSettings>(path);
+        if (asset != null) return asset;
+        asset = ScriptableObject.CreateInstance<SimultaneousSettings>();
+        AssetDatabase.CreateAsset(asset,path); Undo.RegisterCreatedObjectUndo(asset,"同時行動設定を作成");
+        AssetDatabase.SaveAssets(); return asset;
     }
     internal static GameplayTuning EnsureGameplayTuning()
     {

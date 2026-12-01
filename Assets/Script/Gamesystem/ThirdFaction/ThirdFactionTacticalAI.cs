@@ -28,15 +28,16 @@ public sealed class ThirdFactionTacticalAI
         wander.Clear(); previous.Clear();
         var slice = System.Diagnostics.Stopwatch.StartNew();
         int actions = 0;
-        bool acted;
+        bool acted, waiting;
         do
         {
-            acted = false;
+            acted = false; waiting = false;
             foreach (var u in roster)
             {
                 if (s.MoveGenerator.turnGenerator.IsGameOver) yield break;
                 if (u == null || !u.IsAlive || !u.gameObject.activeInHierarchy || !neutral.CanAct(u, round)
                     || (u.team != Team.Monster && u.team != Team.Intruder) || StatusEffectSystem.IsStunned(u)) continue;
+                if (s.TurnGenerator?.Simultaneous?.Enabled == true && !s.TurnGenerator.Simultaneous.CanAct(u,out _)) { waiting = true; continue; }
                 int id = neutral.ActorId(u);
                 int vision = neutral.Origin(u)?.VisionRange ?? 3;
                 Status enemy = null;
@@ -75,9 +76,7 @@ public sealed class ThirdFactionTacticalAI
                     {
                         s.APSystem.Consume(u.team, APSystem.ActionType.Attack, u);
                         var turn = s.MoveGenerator.turnGenerator;
-                        var selection = turn.Context.SelectUnit; var target = s.BattleSystem.Target;
-                        try { turn.Context.SelectUnit = u; s.BattleSystem.SetTarget(best); s.BattleSystem.ProcessDamage(turn); }
-                        finally { turn.Context.SelectUnit = selection; s.BattleSystem.SetTarget(target); }
+                        s.BattleSystem.ProcessDamage(turn,u,best);
                         success = true;
                     }
                 }
@@ -133,12 +132,15 @@ public sealed class ThirdFactionTacticalAI
                         success = true;
                     }
                 }
-                if (success) { acted = true; actions++; }
+                if (success) { acted = true; actions++;
+                    if (s.TurnGenerator?.Simultaneous?.Enabled == true) { s.TurnGenerator.Simultaneous.RecordAction(u); yield return null; slice.Restart(); }
+                }
                 if (actions >= config.TacticalMaxActions) yield break;
                 if (slice.Elapsed.TotalMilliseconds >= config.TacticalSliceMs)
                 { yield return null; slice.Restart(); }
             }
-        } while (acted);
+            if(waiting) yield return null;
+        } while (acted || waiting);
     }
     bool VisibleHostile(Status u, Status t, int range) => t != null && t.IsAlive && t.gameObject.activeInHierarchy
         && NeutralFactionSystem.AreHostile(u, t) && CanSee(u, t, range)

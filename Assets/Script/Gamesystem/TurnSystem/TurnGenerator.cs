@@ -13,6 +13,9 @@ public class TurnGenerator : MonoBehaviour
     // ================================================================
     public GameSystems Systems { get; private set; } = new GameSystems();
     public GameContext Context { get; private set; } = new GameContext();
+    public SimultaneousRuntime Simultaneous { get; private set; }
+    public void ConfigureSimultaneous(SimultaneousRuntime.Snapshot saved = null, bool legacy = false)
+    { Simultaneous?.Dispose(); Simultaneous = new SimultaneousRuntime(this,saved,legacy); }
 
     // ================================================================
     //  AI モード切替（ML有効/無効）
@@ -184,7 +187,9 @@ public class TurnGenerator : MonoBehaviour
     public void StartFirstTurn(bool frameStartingArea = false)
     {
         _cameraController?.FocusPlayerBase(frameStartingArea);
-        ChangeState(new PlayerStart(this));
+        if (Simultaneous == null) ConfigureSimultaneous();
+        if (Simultaneous.Enabled) Simultaneous.Start();
+        else ChangeState(new PlayerStart(this));
     }
 
     void Update()
@@ -201,6 +206,8 @@ public class TurnGenerator : MonoBehaviour
         }
         _cameraController?.Tick();
         _inspection?.Tick();
+        if (Simultaneous?.Enabled == true)
+        { Simultaneous.Tick(Time.deltaTime, () => _stateManager?.Update()); return; }
         #if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (_playerAI != null && _playerAI.Tick(Time.unscaledDeltaTime)) return;
 #endif
@@ -222,6 +229,7 @@ public class TurnGenerator : MonoBehaviour
     }
     public void OnDestroy()
     {
+        Simultaneous?.Dispose();
         if (_inputHandler != null)
         {
             _inputHandler.ToggleAIDiaryRequested -= ToggleDiary;

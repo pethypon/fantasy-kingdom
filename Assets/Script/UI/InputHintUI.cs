@@ -17,6 +17,7 @@ public class InputHintUI : MonoBehaviour
     private CanvasGroup _group;
 
     private string _currentHints = "";
+    TurnGenerator turnGenerator;
     private bool expanded;
     private float _fadeTarget = 1f;
     private const float FadeSpeed = 4f;
@@ -60,6 +61,7 @@ public class InputHintUI : MonoBehaviour
 
     private void Awake()
     {
+        turnGenerator = GetComponent<TurnGenerator>() ?? Object.FindFirstObjectByType<TurnGenerator>();
         BuildUI();
     }
 
@@ -148,6 +150,14 @@ public class InputHintUI : MonoBehaviour
         if (text == Hints.PlayerMove)
             text = expanded ? text + "  [H] 閉じる"
                 : "[左クリック] 選択・移動　[1] 攻撃　[2] スキル　[Enter] ターン終了\n[中ドラッグ] カメラ　[H] 操作一覧";
+        if (turnGenerator?.Simultaneous?.Enabled == true)
+        {
+            text = text.Replace("<color=#AAD4FF>[Z]</color> 移動取消  ", "")
+                .Replace("<color=#AAD4FF>[Enter]</color> ターン終了", "")
+                .Replace("<color=#AAFFAA>[Enter]</color> ターン終了", "")
+                .Replace("<color=#DDAAFF>[Enter]</color> ターン終了", "")
+                .Replace("[Enter] ターン終了", "");
+        }
         _hintText.text = text;
     }
 

@@ -38,6 +38,7 @@ public class MoveUndoSystem : System.IDisposable
     /// <summary>移動を記録する</summary>
     public void Record(Status unit, Vector3 from, Vector3 to, int apCost)
     {
+        if (unit?.RuntimeSystems?.TurnGenerator?.Simultaneous?.Enabled == true) return;
         _history.Push(new MoveRecord
         {
             Unit = unit,
@@ -57,7 +58,7 @@ public class MoveUndoSystem : System.IDisposable
     public bool Undo(TurnGenerator turnGen, PlayerMove playerMove, VisionGenerator visionGen,
         MapCreate mapCreate, CrystalSystem crystalSystem)
     {
-        if (_history.Count == 0) return false;
+        if (turnGen.Simultaneous?.Enabled == true || _history.Count == 0) return false;
 
         var record = _history.Peek();
         if (record.Unit == null || !record.Unit.IsAlive || !record.Unit.gameObject.activeInHierarchy

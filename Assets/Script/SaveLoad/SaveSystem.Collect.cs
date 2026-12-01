@@ -17,6 +17,8 @@ public static partial class SaveSystem
         var data = new GameSaveData
         {
             Turn = turnGen.Context.Turn,
+            HasSimultaneousMode = turnGen.Simultaneous?.Enabled == true,
+            Simultaneous = turnGen.Simultaneous?.Enabled == true ? turnGen.Simultaneous.Capture() : null,
             SummonTurn = turnGen.Systems.SummonSystem?.CaptureTurnRules(),
             MatchId = turnGen.MatchId,
             ThreatLevel = aiCommander?.ThreatLevel.Level ?? LoadProfile().ThreatLevel,

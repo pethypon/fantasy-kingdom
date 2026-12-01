@@ -57,7 +57,7 @@ public static class TurnStartHelper
             Debug.LogWarning($"[TurnStartHelper] subCrystalSystem が null のため TickPendingReturns をスキップ ({team})");
 
         // タイマー開始
-        if (systems.TimerSystem != null)
+        if (systems.TimerSystem != null && systems.TurnGenerator?.Simultaneous?.Enabled != true)
             systems.TimerSystem.StartTurn(team);
 
         // ダンジョン占有判定・タイマー進行

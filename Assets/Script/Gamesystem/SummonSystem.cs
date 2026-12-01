@@ -41,6 +41,11 @@ public class SummonSystem : MonoBehaviour
     readonly SummonTurnRules turnRules = new SummonTurnRules();
     public int SummonsThisTurn(Team team) => turnRules.Used(team);
     public CampaignRewards Rewards => factionState?.Rewards;
+    public int SummonAPCost(UnitData data) => data == null ? 0 : turnGenerator?.Simultaneous?.Enabled == true
+        && turnGenerator.Simultaneous.Settings.summonPolicy == SimultaneousSummonPolicy.DoubleAPUnlimited
+        ? (int)System.Math.Min(int.MaxValue,(long)data.costAP*2) : data.costAP;
+    public string SummonLimitReason(Team team) => turnGenerator?.Simultaneous?.Enabled == true
+        ? $"次の召喚まで {turnRules.CooldownRemaining(team):0.0}秒" : SummonTurnRules.LimitReason;
     public int RemainingSummons(Team team) => turnRules.Remaining(team);
     public void BeginOwnerTurn(Team team) => turnRules.BeginOwnerTurn(team);
     public SummonTurnRules.Snapshot CaptureTurnRules() => turnRules.Capture();
@@ -54,6 +59,7 @@ public class SummonSystem : MonoBehaviour
                      MoveGenerator moveGenerator, MapCreate mapcreate,
                      UnitSetting unitset, VisionGenerator visionGenerator)
     {
+        turnRules.Configure(() => this.turnGenerator?.Simultaneous);
         turnRules.Restore(null);
         this.turnGenerator = turnGenerator;
         this.territorysystem = territorysystem;
@@ -98,7 +104,7 @@ public class SummonSystem : MonoBehaviour
         if (turnGenerator != null && turnGenerator.DeveloperPlayerAIEnabled) return;
         if (data == null || !data.IsValidForAuthoring || !data.availableToPlayer) return;
         if (RemainingSummons(Team.Player) == 0)
-        { ToastMessageUI.Show(SummonTurnRules.LimitReason, ToastMessageUI.MessageType.Warning); return; }
+        { ToastMessageUI.Show(SummonLimitReason(Team.Player), ToastMessageUI.MessageType.Warning); return; }
         if (IsActive) CancelSummonMode();
 
         SelectedDefinition = data;
@@ -185,7 +191,7 @@ public class SummonSystem : MonoBehaviour
         if ((team != Team.Player && team != Team.Enemy) || data == null || !data.IsValidForAuthoring
             || !data.AvailableFor(team) || factionState == null) return false;
         if (Rewards != null && Rewards.Account(team).souls < Rewards.Cost(data)) return false;
-        if (RemainingSummons(team) == 0 || factionState.GetAP(team) < data.costAP) return false;
+        if (RemainingSummons(team) == 0 || factionState.GetAP(team) < SummonAPCost(data)) return false;
 
         var res = team == Team.Player ? factionState.PlayerResources : factionState.EnemyResources;
         return res.Wood     >= data.costWood
@@ -211,7 +217,7 @@ public class SummonSystem : MonoBehaviour
         if (data == null) return;
 
         if (Rewards != null) Rewards.Account(team).souls -= Rewards.Cost(data);
-        factionState.ModifyAP(team, -data.costAP);
+        factionState.ModifyAP(team, -SummonAPCost(data));
 
         var res = team == Team.Player ? factionState.PlayerResources : factionState.EnemyResources;
         res.Wood     -= data.costWood;
@@ -292,6 +298,7 @@ public class SummonSystem : MonoBehaviour
 
         if (spawnedStatus == null) return null;
         spawnedStatus.SummonAttackLocked = true;
+        if (turnGenerator?.Simultaneous?.Enabled == true) turnGenerator.Simultaneous.RegisterSummonedActor(spawnedStatus);
 
         // プレイヤー召喚時はスキル3択UIで上書き
         if (team == Team.Player && (spawnedStatus.GrowthData == null || !spawnedStatus.GrowthData.useAuthoredAbilities))
@@ -428,6 +435,8 @@ public class SummonSystem : MonoBehaviour
         {
             if (InstantiateUnit(pos, data.kind, team, data) == null) return false;
             ConsumeSummonResources(team, data);
+            turnRules.CompleteSuccessfulSummon(team);
+            if (turnGenerator?.Simultaneous?.Enabled == true && !turnGenerator.Simultaneous.IsCommitting) turnGenerator.Simultaneous.RecordAction(null);
             completed = true;
             return true;
         }

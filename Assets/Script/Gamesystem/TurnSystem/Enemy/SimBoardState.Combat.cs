@@ -86,11 +86,11 @@ public partial class SimBoardState
     public int CalcMoveCost(SimUnit unit)
     {
         if (unit.AssassinPassive) return SpecialSkillDefinition.AssassinMoveAP;
-        return Mathf.Max(1, APSystem.BaseMoveCost + unit.Fatigue + unit.GetMoveAPBonus());
+        return Mathf.Max(1, APSystem.BaseMoveCost + QuoteFatigue(unit.Fatigue) + unit.GetMoveAPBonus());
     }
 
     public int CalcAttackCost(SimUnit unit)
     {
-        return Mathf.Max(1, APSystem.BaseAttackCost + unit.Fatigue);
+        return Mathf.Max(1, APSystem.BaseAttackCost + QuoteFatigue(unit.Fatigue));
     }
 }

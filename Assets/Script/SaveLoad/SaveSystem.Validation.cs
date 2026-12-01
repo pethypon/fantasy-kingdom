@@ -15,6 +15,8 @@ public static partial class SaveSystem
         if (!IsValidMatchId(data.MatchId)) return Invalid("試合の識別子が不正です。", out reason);
         if (data.Turn < 1 || data.Turn == int.MaxValue || data.ThreatLevel < 1 || data.ThreatLevel > 100)
             return Invalid("ターン数または脅威度が不正です。", out reason);
+        if (data.HasSimultaneousMode && (data.Simultaneous == null || !data.Simultaneous.Valid(data.Turn)))
+            return Invalid("同時行動の時計・設定・行動待機値が不正です。", out reason);
         if (data.MapWidth < 1 || data.MapDepth < 1 || data.MapWidth > MaximumMapDimension || data.MapDepth > MaximumMapDimension)
             return Invalid("マップの大きさが不正です。", out reason);
         if (data.FixedHomelands && (data.MapWidth != data.MapDepth || data.MapDepth < MapCreate.MinimumTacticalSize || data.MapDepth > MapCreate.MaximumTacticalSize

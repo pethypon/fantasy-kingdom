@@ -192,6 +192,15 @@ public partial class BuildSystem : MonoBehaviour
     // ==================================================================
     public bool TryPlace()
     {
+        var simultaneous = turnGenerator?.Simultaneous;
+        if (simultaneous?.Enabled == true && !simultaneous.IsCommitting)
+            return simultaneous.TryCommit(null, TryPlaceCore, out _);
+        return TryPlaceCore();
+    }
+
+    bool TryPlaceCore()
+    {
+        if (turnGenerator?.Simultaneous?.Enabled == true && turnGenerator.Simultaneous.Paused) return false;
         if (!IsActive) return false;
         string reason=cursor.IsVisible ? GetPlacementFailure(cursor.LastPosition) : "配置不可：マップ上のマスを選択してください";
         if (reason!=null) {SetPlacementFeedback(reason);ToastMessageUI.Show(reason,ToastMessageUI.MessageType.Warning);return false;}

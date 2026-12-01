@@ -56,6 +56,8 @@ public static partial class SaveSystem
         public int Turn;
         public int ThreatLevel;
         public SummonTurnRules.Snapshot SummonTurn;
+        public bool HasSimultaneousMode;
+        public SimultaneousRuntime.Snapshot Simultaneous;
 
         // ユニット
         public List<UnitSaveData> Units = new List<UnitSaveData>();
