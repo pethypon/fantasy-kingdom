@@ -82,6 +82,8 @@ public sealed partial class SimultaneousRuntime : IDisposable
         if (legacy) Settings.enabled = false;
         if (saved != null)
         {
+            // v15 snapshots lack combatVersion. Start from v0.2, never from the current new-match asset.
+            Settings.ApplyV02();
             JsonUtility.FromJsonOverwrite(saved.settingsJson,Settings);
             restored = saved;
             Elapsed = saved.elapsed; roundElapsed = saved.roundElapsed; backlog = saved.backlog;

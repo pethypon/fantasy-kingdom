@@ -68,6 +68,15 @@ public static class CombatV03SimulationTests
         b.GetUnit(1).AttackCooldown=0;b.APRecoveryFraction=.25;
         Check(first!=(long)hash.Invoke(null,new object[]{b}),"transposition key includes fractional AP clock");
         Check(b.OpponentAPIsPublicEstimate,"opposing AP model explicitly marked uncertain/public estimate");
+        b=Board();b.ApplyAction(Attack(b));b.GetUnit(2).HP=0;b.AdvanceSimulationTime(.01);
+        Check(b.PendingAttacks.Count==0 && b.EnemyReservedAP==0 && b.EnemyAP==30 && b.GetUnit(1).Fatigue==0,
+            "other action killing a future target releases its AP reservation immediately");
+        b=Board();b.ApplyAction(Attack(b));b.GetUnit(1).Position+=Vector3Int.right;b.AdvanceSimulationTime(.01);
+        Check(b.PendingAttacks.Count==0 && b.EnemyAP==30 && b.GetUnit(2).HP==100 && b.GetUnit(1).AttackCooldown>0,
+            "forced actor displacement cancels before the hit deadline and retains attackCD");
+        b=Board();b.ApplyAction(Attack(b));b.GetUnit(1).Effects.Add(new SimEffect(StatusEffectType.Stun,1));b.AdvanceSimulationTime(.01);
+        Check(b.PendingAttacks.Count==0 && b.EnemyReservedAP==0 && b.GetUnit(1).Fatigue==0,
+            "observed stun releases the queued AP without payment or fatigue");
         Debug.Log("[CombatV03Simulation] COMPLETE checks="+checks);
     }
     public static void RecoveryCore()
@@ -92,6 +101,44 @@ public static class CombatV03SimulationTests
         var clone=b.Clone();try {clone.GetUnit(1).ResetTimedRecovery();Check(!Near(actor.HPRecoveryRemaining,clone.GetUnit(1).HPRecoveryRemaining),"cloned recovery clocks independent");}
         finally {SimBoardPool.ReturnBoard(clone);}
         Debug.Log("[CombatV03SimulationRecovery] COMPLETE checks="+checks);
+    }
+
+    public static void ObservationAndScheduling(GameSystems game,TurnGenerator turn)
+    {
+        checks=0;
+        var owner=Team.Enemy;var opponent=Team.Player;
+        int raw=game.FactionState.GetAPData(opponent).Current;
+        SimBoardState first=null,second=null;
+        try
+        {
+            var board=new AIBoardState(game.MoveGenerator,game.AttackGenerator,game.APSystem,game.UnitSetting,
+                game.CrystalSystem,game.VisionGenerator,game.BuildSystem,game.SummonSystem,game.FactionState,
+                game.SubCrystalSystem,turn.Context.Turn,null,owner);
+            board.SpecialSystems=game;board.MapCreate=game.MapCreate;board.DungeonSystem=game.DungeonSystem;
+            game.FactionState.SetAP(opponent,0);board.Refresh();
+            first=SimBoardState.CreateFromGame(board,game.MoveGenerator,game.UnitSetting,game.CrystalSystem,game.APSystem);
+            game.FactionState.SetAP(opponent,game.APSystem.GetMaxAP(opponent));board.Refresh();
+            second=SimBoardState.CreateFromGame(board,game.MoveGenerator,game.UnitSetting,game.CrystalSystem,game.APSystem);
+            Check(first.PlayerAP==second.PlayerAP && first.OpponentAPUpperBound==second.OpponentAPUpperBound
+                && first.OpponentAPLowerBound==0,"private opposing AP changes cannot change the predicted public AP interval");
+            Check(first.EnemyAP==second.EnemyAP && first.Units.Count==second.Units.Count,"private opposing AP does not change own stock or observed roster");
+            var synchronous=new List<AIAction>();var sliced=new List<AIAction>();
+            AITurnBudget.Begin(60000);
+            AIActionGenerator.GenerateAllCandidates(board,synchronous);
+            var work=AIActionGenerator.GenerateAllCandidatesSteps(board,sliced);
+            try {while(work.MoveNext()) {}}
+            finally {(work as IDisposable)?.Dispose(); AITurnBudget.Pause();}
+            Check(synchronous.Count==sliced.Count,"sliced generator retains the same candidate count");
+            bool equal=true;
+            for(int i=0;i<synchronous.Count && equal;i++) equal=synchronous[i].FailureKey==sliced[i].FailureKey && synchronous[i].APCost==sliced[i].APCost;
+            Check(equal,"sliced generator retains candidate ordering, identities and AP quotes");
+        }
+        finally
+        {
+            game.FactionState.SetAP(opponent,raw);
+            SimBoardPool.ReturnBoard(first);SimBoardPool.ReturnBoard(second);
+        }
+        Debug.Log("[CombatV03ObservationScheduling] COMPLETE checks="+checks);
     }
 
 }

@@ -122,7 +122,7 @@ public partial class AIMinimaxEngine
             {
                 MixSemantic(ref time, attack.Actor); MixSemantic(ref time, attack.Target); MixSemantic(ref time, attack.Cost);
                 MixSemantic(ref time, Milliseconds(attack.Remaining)); MixSemantic(ref time, (int)attack.Order);
-                MixSemantic(ref time, attack.Origin.x); MixSemantic(ref time, attack.Origin.z);
+                MixSemantic(ref time, attack.Origin.x); MixSemantic(ref time, attack.Origin.z); MixSemantic(ref time,(int)attack.Facing);
             }
             h ^= RecoveryHash(time);
         }

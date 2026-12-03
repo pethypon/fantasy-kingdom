@@ -74,7 +74,7 @@ public sealed class DeveloperPlayerAIController : IDisposable
             if (turn.CurrentState is PlayerMove)
                 turn.Systems.InputHintUI?.SetHints(InputHintUI.Hints.PlayerMove);
         }
-        if (notify) ToastMessageUI.Show(enabled ? "開発者用プレイヤーAI ON（脅威度15）" : "プレイヤーAI OFF・手動操作に戻りました", ToastMessageUI.MessageType.Info);
+        if (notify) ToastMessageUI.Show(enabled ? $"開発者用プレイヤーAI ON（脅威度{ThreatLevel}）" : "プレイヤーAI OFF・手動操作に戻りました", ToastMessageUI.MessageType.Info);
     }
 
     void ClearInteraction()

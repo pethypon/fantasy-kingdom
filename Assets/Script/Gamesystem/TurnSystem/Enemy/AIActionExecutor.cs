@@ -23,6 +23,7 @@ public class AIActionExecutor
     int _totalKills;
 
     public int TotalKills { get => _totalKills; set => _totalKills = value; }
+    public long CompletedNormalAttacks { get; private set; }
     public BuildSystem BuildSystem { get => _buildSystem; set => _buildSystem = value; }
     public SummonSystem SummonSystem { get => _summonSystem; set => _summonSystem = value; }
     /// <summary>Latest execution outcome. A blocked move reveals only its attempted cell, never its occupant.</summary>
@@ -235,12 +236,12 @@ public class AIActionExecutor
 
         if(_turnGen.Simultaneous?.CombatV03 == true)
         {
-            int before=target.HP;
-            bool started=_turnGen.Simultaneous.TryStartAttack(unit,target,out var rejected,success=> {
+            bool started=_turnGen.Simultaneous.TryStartAttackDetailed(unit,target,out var rejected,(success,loss)=> {
+                if(success) CompletedNormalAttacks++;
                 if(!success || target == null) return;
                 bool killed=!target.IsAlive && target.team != ActorTeam;
                 if(killed) _totalKills++;
-                RecordAttackLearning(unit,target,before,target.HP,killed,Mathf.Max(0,before-target.HP));
+                RecordAttackLearning(unit,target,(int)System.Math.Min(int.MaxValue,(long)target.HP+loss),target.HP,killed,loss);
             });
             if(!started) return Fail(rejected ?? "attack_command_rejected");
             return true;

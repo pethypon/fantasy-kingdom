@@ -27,6 +27,7 @@ public class UnitClick : MonoBehaviour
         this.playermove = playermove;
         this.turnGenerator = turnGenerator;
         this.attackGenerator = attackGenerator;
+        SimultaneousSelectionGroups.Ensure(this,turnGenerator);
     }
 
     // ---- 左クリック：プレイヤーユニットまたは建築物選択 ----
@@ -42,6 +43,8 @@ public class UnitClick : MonoBehaviour
     {
         if (candidate == null || !candidate.IsAlive) return;
         if (candidate.team == Team.Player && !CanSelectPlayer(candidate)) return;
+        if (SimultaneousSelectionGroups.TryAddClick(this,candidate)) return;
+        SimultaneousSelectionGroups.NotePrimary(this,candidate);
         turnGenerator.Systems.MoveGenerator.MoveReset();
         playermove.MenuSwitch = false;
         turnGenerator.Context.SelectUnit = null;
@@ -82,6 +85,7 @@ public class UnitClick : MonoBehaviour
     }
 
     // ---- 左クリック（移動確定 or 再選択） ----
+    internal void SelectFromGroup(Status actor) => SelectCandidate(actor,default);
 
     public void Click2()
     {
@@ -362,6 +366,8 @@ public class UnitClick : MonoBehaviour
         }
         else CommitMoveDestination(to);
     }
+    // Group commands reuse the exact single-unit move commit, with selection restored synchronously.
+
 
     // The preview marker is a convenience, never authorization to spend AP.
     internal bool CommitMoveDestination(Vector3 to)

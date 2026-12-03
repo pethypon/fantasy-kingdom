@@ -8,7 +8,12 @@ public enum AIPerformanceStage
 {
     BoardSnapshot, CandidateGeneration, ActionEvaluation, Search, Selection, Execution,
     Reflection, DelayedCredit, ArmyUtilization, Operation, OperationScoring, OperationLearning,
-    Diary, Persistence, Presentation, UI, Count
+    Diary, Persistence, Presentation, UI,
+    SimultaneousSetupBoard, SimultaneousSetupGovernor, SimultaneousSetupStrategy,
+    SimultaneousSetupLearning, SimultaneousSetupReflection, SimultaneousSetupOperations, SimultaneousSetupSearch,
+    SimultaneousDecisionGovernor, SimultaneousDecisionStrategy, SimultaneousDecisionTactical,
+    SimultaneousDecisionSafety, SimultaneousDecisionSelection, SimultaneousCommitVision, SimultaneousCommitBoard,
+    SimultaneousCommitAction, SimultaneousCommitLearning, Count
 }
 
 public struct AIRuntimeCounts

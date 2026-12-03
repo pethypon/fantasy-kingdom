@@ -27,6 +27,7 @@ public partial class SimBoardState
             if (action.ActorTeam == Team.Enemy) EnemyActionCooldown = ReactionSeconds; else PlayerActionCooldown = ReactionSeconds;
             var actor = GetUnit(action.UnitId);
             if (actor != null && (action.Type == SimActionType.Move || action.Type == SimActionType.SkillUse)) actor.ActionCooldown = UnitActionSeconds;
+            ReconcileSimulationReservations();
         }
         return success;
     }

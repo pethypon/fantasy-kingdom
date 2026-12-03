@@ -34,8 +34,17 @@ public static class SimultaneousValidationSession
         PlayerSettings.companyName="CodexValidation";
         PlayerSettings.productName="Simultaneous_"+DateTime.UtcNow.ToString("yyyyMMddHHmmss");
         var settings=SimultaneousSettings.Active;
+        settings.ApplyV02();
+        string profile=Environment.GetEnvironmentVariable("FK_COMBAT_PROFILE");
+        if(profile == "P0") settings.ApplyV03P0();
+        if(profile == "P1" || profile == "P2") settings.ApplyV03P1();
+        if(profile == "B" || profile == "C") { settings.ApplyV03P0();settings.normalAttackWindupSeconds=profile == "B" ? 0 : .6f;settings.summonPolicy=SimultaneousSummonPolicy.Cooldown;settings.summonAttackLockSeconds=15; }
+        if(profile == "D") settings.ApplyV03P0();
+        if(profile == "E") settings.ApplyV03P1();
+        if(Environment.GetEnvironmentVariable("FK_SIM_P2_ECONOMY")=="1") settings.fractionalProduction=true;
+        if(Environment.GetEnvironmentVariable("FK_SIM_P2_GROUP")=="1") settings.groupMovement=true;
         settings.enabled=Environment.GetEnvironmentVariable("FK_SIM_LEGACY")!="1";
-        settings.summonPolicy=Environment.GetEnvironmentVariable("FK_SIM_DOUBLE")=="1" ? SimultaneousSummonPolicy.DoubleAPUnlimited : SimultaneousSummonPolicy.Cooldown;
+        if(string.IsNullOrEmpty(profile)) settings.summonPolicy=Environment.GetEnvironmentVariable("FK_SIM_DOUBLE")=="1" ? SimultaneousSummonPolicy.DoubleAPUnlimited : SimultaneousSummonPolicy.Cooldown;
         EditorUtility.SetDirty(settings); AssetDatabase.SaveAssets();
         output=Environment.GetEnvironmentVariable("FK_SIM_OUTPUT") ?? Path.GetFullPath("../simultaneous-validation");
         Directory.CreateDirectory(output);
@@ -68,6 +77,19 @@ public static class SimultaneousValidationSession
                 if(button!=null && bootFrame<0) { UnityEngine.Random.InitState(int.TryParse(Environment.GetEnvironmentVariable("FK_SIM_SEED"),out int seed)?seed:12345); button.onClick.Invoke(); bootFrame=Time.frameCount; return; }
                 turn=UnityEngine.Object.FindFirstObjectByType<TurnGenerator>();
                 if(turn==null || !(turn.CurrentState is PlayerMove) || Time.frameCount-bootFrame<10) return;
+                if(Environment.GetEnvironmentVariable("FK_COMBAT_TEST")=="1")
+                {
+                    CombatV03AttackTests.Run(turn);
+                    CombatV03SimulationTests.Core();
+                    CombatV03RecoveryTests.Run(turn);
+                    CombatV03SimulationTests.RecoveryCore();
+                    CombatV03UITests.Run();
+                    CombatV03RosterAudit.Run(turn,output);
+                    CombatV03BoundaryContracts.Run(turn);
+                    CombatV03SimulationTests.ObservationAndScheduling(turn.Systems,turn);
+                    SaveCompatibilityTests.RunAll();
+                    Finish(0);return;
+                }
                 if(Environment.GetEnvironmentVariable("FK_SIM_BOUNDARIES")=="1")
                 { SimultaneousBoundaryTests.Run(turn); Finish(0); return; }
                 if(testing)
@@ -86,6 +108,15 @@ public static class SimultaneousValidationSession
                     NormalAttackTurnTests.Run(turn.Systems,turn); SummonTurnRulesTests.PlayMode(turn.Systems,turn);
                 }
                 SetupScale();
+                if(int.TryParse(Environment.GetEnvironmentVariable("FK_SIM_AI_SEED"),out int aiSeed))
+                {
+                    var s=turn.Systems;
+                    s.AICommander.StopSimultaneous(false);s.AICommander.ReleaseRuntimeReferences();
+                    int level=int.TryParse(Environment.GetEnvironmentVariable("FK_SIM_THREAT"),out int threat) ? threat : s.AICommander.ThreatLevel.Level;
+                    SystemInitializer.InitAI(turn,s.MoveGenerator,s.VisionGenerator,s.APSystem,s.UnitSetting,s.CrystalSystem,s.MapCreate,s.BuildSystem,s.SummonSystem,s.FactionState,s.SkillSystem,s.SubCrystalSystem,
+                        new SaveSystem.GameSaveData {ThreatLevel=level,AI=new SaveSystem.AISaveData{HasDeterministicSeed=true,RngSeed=aiSeed,MajorPersonality="Intellect"}});
+                }
+                CombatV03MatchMetrics.Start();
                 turn.PlayerAI.SetEnabled(true,false);
                 turn.PlayerAI.EnsureCommander();
                 started=previous=EditorApplication.timeSinceStartup;
@@ -93,10 +124,12 @@ public static class SimultaneousValidationSession
                 mainThread=Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal,"Main Thread");
                 gcRecorder=Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory,"GC Allocated In Frame");
                 running=true; matches++;
+                if(float.TryParse(Environment.GetEnvironmentVariable("FK_SIM_SPEED"),out float speed)) Time.timeScale=Mathf.Clamp(speed,1,20);
                 UnityEngine.Debug.Log("[SimPlay] START mode="+(turn.Simultaneous.Enabled?turn.Simultaneous.Settings.summonPolicy.ToString():"Legacy")+" seed="+(Environment.GetEnvironmentVariable("FK_SIM_SEED") ?? "12345")+" seconds="+seconds);
                 return;
             }
             if(sampleFrame==Time.frameCount) return; sampleFrame=Time.frameCount;
+            CombatV03MatchMetrics.Sample(turn);
             double now=EditorApplication.timeSinceStartup;
             double delta=(now-previous)*1000;previous=now;
             if(frames.Count<1000000)
@@ -201,6 +234,7 @@ public static class SimultaneousValidationSession
     {
         if(!SessionState.GetBool(Key,false)) return;
         SessionState.SetBool(Key,false);
+        CombatV03MatchMetrics.Sample(turn,true);CombatV03MatchMetrics.Write(output);
         enemyActions+=turn?.Systems.AICommander?.SimultaneousSuccessfulActions ?? 0;
         playerActions+=turn?.PlayerAI?.Commander?.SimultaneousSuccessfulActions ?? 0;
         bool mainValid=mainThread.Valid,gcValid=gcRecorder.Valid;
@@ -208,6 +242,8 @@ public static class SimultaneousValidationSession
         string report="Unity "+Application.unityVersion+"; resolution="+Screen.width+"x"+Screen.height+"; quality="+QualitySettings.names[QualitySettings.GetQualityLevel()]
             +"\nmode="+(turn?.Simultaneous?.Enabled==true?turn.Simultaneous.Settings.summonPolicy.ToString():"Legacy")
             +"\nscaleFixture="+(Environment.GetEnvironmentVariable("FK_SIM_TROOPS") ?? "shipped")
+            +"\nprofile="+(Environment.GetEnvironmentVariable("FK_COMBAT_PROFILE") ?? "v02")+" speed="+(Environment.GetEnvironmentVariable("FK_SIM_SPEED") ?? "1")
+            +"\nmapSeedX="+turn?.Systems.MapCreate.SeedX+" mapSeedZ="+turn?.Systems.MapCreate.SeedZ+" aiSeed="+turn?.Systems.AICommander?.RandomSeed+" enemyThreat="+turn?.Systems.AICommander?.ThreatLevel.Level
             +"\nframes="+frames.Count+" matches="+matches+" exceptionsOrErrors="+errors
             +"\nEditor update interval ms (includes Editor/render waiting): median="+Percentile(frames,.5)+" p95="+Percentile(frames,.95)+" p99="+Percentile(frames,.99)
             +"\nRuntime tick CPU ms: median="+Percentile(cpu,.5)+" p95="+Percentile(cpu,.95)+" p99="+Percentile(cpu,.99)
@@ -219,6 +255,16 @@ public static class SimultaneousValidationSession
             +"\nplayerSuccess="+playerActions+" enemySuccess="+enemyActions+" commonRound="+turn?.Context.Turn
             +"\nTest uses shipped initial roster/resources, developer player AI, no resource grants during measured interval. Native Editor batch mode; not standalone Profiler GPU/FPS measurement.";
         File.WriteAllText(Path.Combine(output,"result.txt"),report);
+        var stages=new System.Text.StringBuilder("stage,count,average_ms,p95_ms,max_ms,allocation_bytes\n");
+        foreach(AIPerformanceStage stage in Enum.GetValues(typeof(AIPerformanceStage)))
+        {
+            if(stage==AIPerformanceStage.Count)continue;
+            var p=AIPerformanceCounters.Summary(stage);
+            stages.Append(stage).Append(',').Append(p.Count).Append(',').Append(p.AverageMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append(',').Append(p.P95Milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(p.MaximumMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append(',').Append(p.AllocationBytes).AppendLine();
+        }
+        File.WriteAllText(Path.Combine(output,"ai-phases.csv"),stages.ToString());
         if(testing && (playerActions==0 || enemyActions==0)) code=1;
         if(errors>0) code=1;
         UnityEngine.Debug.Log("[SimPlay] COMPLETE exit="+code+"\n"+report);

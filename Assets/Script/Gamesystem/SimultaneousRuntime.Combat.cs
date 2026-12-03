@@ -17,8 +17,8 @@ public sealed partial class SimultaneousRuntime
         internal readonly Direction facing;
         internal readonly bool free;
         internal readonly AbilityResetScope freeScope;
-        internal readonly Action<bool> completed;
-        internal PendingAttack(Status actor,Status target,long id,double at,int cost,bool free,Action<bool> completed)
+        internal readonly Action<bool,int> completed;
+        internal PendingAttack(Status actor,Status target,long id,double at,int cost,bool free,Action<bool,int> completed)
         { Actor=actor; Target=target; CommandId=id; ResolveAt=at; ReservedCost=cost; this.free=free; this.completed=completed;
             origin=actor.transform.position; facing=actor.direction; ActorTeam=actor.team;TargetTeam=target.team;
             ActorLifeId=actor.ReflectionLifeId;TargetLifeId=target.ReflectionLifeId;
@@ -54,13 +54,15 @@ public sealed partial class SimultaneousRuntime
                 && (item.Target.team == observer || vision != null && vision.IsActorVisibleTo(observer,item.Target))) yield return item;
     }
     public bool TryStartAttack(Status actor,Status target,out string reason,Action<bool> completed=null)
+        => TryStartAttackDetailed(actor,target,out reason,completed == null ? (Action<bool,int>)null : (success,loss)=>completed(success));
+    public bool TryStartAttackDetailed(Status actor,Status target,out string reason,Action<bool,int> completed)
     {
         string rejected=null;
         bool result=TryCommit(actor,()=>StartAttackCore(actor,target,completed,out rejected),out reason);
         if(!result && rejected != null) reason=rejected;
         return result;
     }
-    bool StartAttackCore(Status actor,Status target,Action<bool> completed,out string reason)
+    bool StartAttackCore(Status actor,Status target,Action<bool,int> completed,out string reason)
     {
         reason=null;
         if(!CombatV03 || attacks.Count >= 4096 || IsWindingUp(actor)) { reason="攻撃を開始できません"; return false; }
@@ -105,7 +107,7 @@ public sealed partial class SimultaneousRuntime
     {
         var item=attacks[index]; attacks.RemoveAt(index); AttacksCancelled++;
         if(item.Actor != null) ready[item.Actor.ReflectionLifeId]=Elapsed+Settings.unitActionIntervalSeconds;
-        BoardRevision++; ActionRevision++; LogCommand(item,reason); item.completed?.Invoke(false);
+        BoardRevision++; ActionRevision++; LogCommand(item,reason); item.completed?.Invoke(false,0);
     }
     void CancelAllAttacks(string reason) { while(attacks.Count>0) CancelAt(attacks.Count-1,reason); }
     double NextAttackDeadline()
@@ -169,7 +171,7 @@ public sealed partial class SimultaneousRuntime
                 if(actor.team == Team.Player || turn.Systems.VisionGenerator.IsActorVisibleTo(Team.Player,actor))
                     ActionLogUI.LogAttack(KindNameJP.Get(actor),KindNameJP.Get(command.Target),hpBefore-command.Target.HP,!command.Target.IsAlive); }
             else { AttacksCancelled++; LogCommand(command,"不成立"); }
-            BoardRevision++; ActionRevision++; command.completed?.Invoke(success);
+            BoardRevision++; ActionRevision++; command.completed?.Invoke(success,success ? Math.Max(0,hpBefore-command.Target.HP) : 0);
             priority=1-priority;
             ReconcileReservations();
         }

@@ -28,6 +28,7 @@ public partial class SimBoardState
         public long Order;
         public double Remaining;
         public Vector3Int Origin;
+        public Direction Facing;
         public SimPendingAttack Copy() => (SimPendingAttack)MemberwiseClone();
     }
     public readonly List<SimPendingAttack> PendingAttacks = new List<SimPendingAttack>();
@@ -104,11 +105,11 @@ public partial class SimBoardState
             if (actor == null) continue;
             int cost = actor.Team == Team.Enemy ? pending.ReservedCost : CalcAttackCost(actor);
             PendingAttacks.Add(new SimPendingAttack { Actor = actor.Id, Target = target != null ? target.Id : -1,
-                Cost = cost, Team = actor.Team, Order = pending.CommandId,
-                Remaining = Math.Max(0,pending.ResolveAt-runtime.Elapsed), Origin = actor.Position });
+                Cost = cost, Team = actor.Team, Order = ++nextAttackOrder,
+                Remaining = Math.Max(0,pending.ResolveAt-runtime.Elapsed), Origin = actor.Position, Facing=actor.Direction });
             actor.AttackWindingUp = true;
             if (actor.Team != Team.Enemy) PlayerReservedAP += cost;
-            nextAttackOrder = Math.Max(nextAttackOrder,pending.CommandId);
+            // Relative order of observed tells is sufficient. Global IDs could disclose unseen command counts.
         }
     }
     SimUnit FindLife(string identity)
@@ -146,7 +147,7 @@ public partial class SimBoardState
         actor.ResetTimedRecovery();
         actor.AttackCooldown=AttackCycleSeconds; actor.AttackWindingUp=true;
         PendingAttacks.Add(new SimPendingAttack { Actor=actor.Id,Target=target.Id,Cost=action.APCost,
-            Team=actor.Team,Origin=actor.Position,Remaining=AttackWindupSeconds,Order=++nextAttackOrder });
+            Team=actor.Team,Origin=actor.Position,Facing=actor.Direction,Remaining=AttackWindupSeconds,Order=++nextAttackOrder });
         if(actor.Team==Team.Enemy) EnemyReservedAP+=action.APCost; else PlayerReservedAP+=action.APCost;
         ResolveReadySimulationAttacks(); // zero-windup comparison uses the identical resolver
         return true;
@@ -156,6 +157,7 @@ public partial class SimBoardState
     public void AdvanceSimulationTime(double deltaSeconds)
     {
         if(!Simultaneous || double.IsNaN(deltaSeconds) || double.IsInfinity(deltaSeconds) || deltaSeconds<=0 || SimulationTimeLimitReached) return;
+        ReconcileSimulationReservations();
         double remaining=Math.Min(deltaSeconds,Math.Min(RoundSecondsRemaining,SimultaneousHorizonSeconds-SimulationSeconds));
         while(remaining>1e-7 && !IsTerminal())
         {
@@ -233,9 +235,42 @@ public partial class SimBoardState
             possibleOpponentSouls=(int)Math.Min(soulCap,(long)possibleOpponentSouls+PassiveSoulAmount);
         }
     }
+    void ReconcileSimulationReservations()
+    {
+        for(int i=PendingAttacks.Count-1;i>=0;i--)
+        {
+            var pending=PendingAttacks[i]; var actor=GetUnit(pending.Actor); var target=GetUnit(pending.Target);
+            bool invalid=actor==null || !actor.IsAlive || actor.IsStunned || actor.Position!=pending.Origin || actor.Direction!=pending.Facing
+                || target!=null && (!target.IsAlive || target.Team==actor.Team);
+            if(invalid) CancelSimulationAttack(i);
+        }
+        // Preserve the oldest paid intentions when a known AP cap reduction invalidates reservations.
+        for(int side=0;side<2;side++)
+        {
+            Team team=side==0?Team.Enemy:Team.Player;
+            int raw=team==Team.Enemy?EnemyAP:PlayerAP;
+            while((team==Team.Enemy?EnemyReservedAP:PlayerReservedAP)>raw)
+            {
+                int newest=-1;long order=long.MinValue;
+                for(int i=0;i<PendingAttacks.Count;i++)
+                    if(PendingAttacks[i].Team==team && PendingAttacks[i].Order>order) {newest=i;order=PendingAttacks[i].Order;}
+                if(newest<0) break;
+                CancelSimulationAttack(newest);
+            }
+        }
+    }
+    void CancelSimulationAttack(int index)
+    {
+        var pending=PendingAttacks[index];PendingAttacks.RemoveAt(index);
+        if(pending.Team==Team.Enemy) EnemyReservedAP=Math.Max(0,EnemyReservedAP-pending.Cost);
+        else PlayerReservedAP=Math.Max(0,PlayerReservedAP-pending.Cost);
+        var actor=GetUnit(pending.Actor);
+        if(actor!=null) {actor.AttackWindingUp=false;actor.ActionCooldown=UnitActionSeconds;}
+    }
     void ResolveReadySimulationAttacks()
     {
         // Command IDs establish deterministic ordering, independent of list insertion or clone reuse.
+        ReconcileSimulationReservations();
         PendingAttacks.Sort((a,b)=> {int time=a.Remaining.CompareTo(b.Remaining);return time!=0?time:a.Order.CompareTo(b.Order);});
         for(int i=0;i<PendingAttacks.Count;)
         {
@@ -255,6 +290,7 @@ public partial class SimBoardState
             double ready=actor.ActionCooldown; actor.ActionCooldown=0;
             ApplyAttack(new SimAction{Type=SimActionType.Attack,UnitId=actor.Id,TargetUnitId=target.Id,ActorTeam=actor.Team,APCost=attack.Cost});
             actor.ActionCooldown=ready;
+            ReconcileSimulationReservations();
         }
     }
     bool TeamSeesSimulation(Team team,Vector3Int destination)

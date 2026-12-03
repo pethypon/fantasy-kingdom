@@ -24,6 +24,8 @@ public class TopBarUI : MonoBehaviour
     private Transform roundClock;
     private int lastClockTenth = -1;
     private bool lastSimultaneous;
+    private ResourceValueTooltip clockTooltip;
+    private int lastTooltipSecond=-1;
 
     private void Awake()
     {
@@ -100,6 +102,18 @@ public class TopBarUI : MonoBehaviour
                 float fraction = Mathf.Clamp01((float)(turnGenerator.Simultaneous.RoundRemaining / turnGenerator.Simultaneous.Settings.roundSeconds));
                 if (timerFill.type == Image.Type.Filled) timerFill.fillAmount = fraction;
                 else timerFill.rectTransform.anchorMax = new Vector2(fraction,1f);
+            }
+            if(turnGenerator.Simultaneous.Settings.combatVersion>=3 && timerText!=null)
+            {
+                if(clockTooltip==null){clockTooltip=timerText.GetComponent<ResourceValueTooltip>() ?? timerText.gameObject.AddComponent<ResourceValueTooltip>();timerText.raycastTarget=true;}
+                int second=Mathf.CeilToInt((float)turnGenerator.Simultaneous.RoundRemaining);
+                if(second!=lastTooltipSecond)
+                {
+                    lastTooltipSecond=second;
+                    int nextReward=(turnGenerator.Context.Turn/5+1)*5;
+                    double reward=(nextReward-turnGenerator.Context.Turn-1)*turnGenerator.Simultaneous.Settings.roundSeconds+turnGenerator.Simultaneous.RoundRemaining;
+                    clockTooltip.Value=$"次の境界まで {second}s\n建物攻撃・拠点反撃・維持費は境界で判定\n次の選択報酬まで {Mathf.CeilToInt((float)reward)}s";
+                }
             }
         }
         UpdateTurn();

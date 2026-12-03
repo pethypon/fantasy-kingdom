@@ -34,6 +34,7 @@ public partial class BuildSummonUIBuilder
         button.gameObject.AddComponent<LayoutElement>().preferredHeight = 56;
         var tooltip = row.AddComponent<SummonUnitTooltip>();
         tooltip.Definition = data;
+        tooltip.Summons = summonSystem;
         var title = button.GetComponentInChildren<TextMeshProUGUI>();
         title.enableAutoSizing = true;
         title.fontSizeMin = BrandGuide.FontBody;
@@ -57,7 +58,7 @@ public partial class BuildSummonUIBuilder
         TextMeshProUGUI cost, UnitData data, string displayName)
     {
         var tooltip = button != null ? button.GetComponentInParent<SummonUnitTooltip>() : null;
-        if (tooltip != null) tooltip.Definition = data;
+        if (tooltip != null) {tooltip.Definition = data;tooltip.Summons = summonSystem;}
         bool allowed = data != null && summonSystem.CanSummon(Team.Player, data);
         button.interactable = allowed;
         background.color = allowed ? BrandGuide.BtnSummonEnabled : BrandGuide.BtnDisabled;
