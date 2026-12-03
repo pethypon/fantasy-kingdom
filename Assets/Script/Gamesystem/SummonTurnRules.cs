@@ -11,7 +11,7 @@ public sealed class SummonTurnRules
     public static string LimitReason => $"召喚上限：1ターン合計{Limit}体までです";
     public const string AttackReason = "召喚したターンは攻撃不可（次の自軍ターンから）";
     public static string AttackReasonFor(Status actor) => SimultaneousResourceRules.Runtime(actor)?.Enabled == true
-        ? "召喚後の攻撃待機（15秒）" : AttackReason;
+        ? $"攻撃まで {SimultaneousResourceRules.Runtime(actor).SummonAttackLockRemaining(actor):0.0}秒" : AttackReason;
 
     [Serializable]
     public sealed class Snapshot { public int Player, Enemy; public double PlayerCooldownRemaining, EnemyCooldownRemaining; }
@@ -84,10 +84,12 @@ public sealed class SummonTurnRules
         if (!AttackLocked(actor)) return false;
         if (!skill) return true;
         var definition = SpecialSkillRuntime.Definition(actor);
-        return definition != null && definition.ability != UnitSpecialSkill.None ? IsAttackSkill(definition.ability) || SpecialSkillRuntime.IsSpiritOrShieldSkill(definition.ability)
+        return definition != null && definition.ability != UnitSpecialSkill.None ? FixedSkillBlocked(actor,definition.ability)
             : SkillData.Table.TryGetValue(actor.AssignedSkillId, out var legacy) && IsAttackSkill(legacy);
     }
     // Hostile control and delayed attacks are offensive too. Healing, allied support and self-buffs remain usable.
+    public static bool FixedSkillBlocked(Status actor,UnitSpecialSkill skill) => IsAttackSkill(skill)
+        || SimultaneousResourceRules.Runtime(actor)?.CombatV03 != true && SpecialSkillRuntime.IsSpiritOrShieldSkill(skill);
     public static bool IsAttackSkill(UnitSpecialSkill ability)
     {
         switch (ability)

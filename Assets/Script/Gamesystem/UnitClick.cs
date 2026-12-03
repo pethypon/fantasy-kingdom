@@ -82,6 +82,7 @@ public class UnitClick : MonoBehaviour
     }
 
     // ---- 左クリック（移動確定 or 再選択） ----
+
     public void Click2()
     {
         if (playermove != null && playermove.BuildMode) return;
@@ -164,6 +165,13 @@ public class UnitClick : MonoBehaviour
         var simultaneous = turnGenerator.Simultaneous;
         if (simultaneous?.Enabled == true)
         {
+            if(simultaneous.CombatV03)
+            {
+                bool started=simultaneous.TryStartAttack(actor,target,out var why);
+                if(!started && why != null) ToastMessageUI.Show(why,ToastMessageUI.MessageType.Warning);
+                if(started && playerattack != null) playerattack.AttackSuccess=true;
+                return started;
+            }
             bool success = simultaneous.TryCommit(actor, () => CommitPlayerNormalAttack(actor, target), out var reason);
             if (!success && reason != null) ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
             return success;

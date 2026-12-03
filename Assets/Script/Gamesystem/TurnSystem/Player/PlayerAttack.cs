@@ -181,6 +181,7 @@ public partial class PlayerAttack : TurnState
     private void HandleCancelAttack()
     {
         if (!Context.RightClickDown) return;
+        if(Turn.Simultaneous?.IsWindingUp(move.SelectedUnit) == true) Turn.Simultaneous.CancelAttack(move.SelectedUnit);
         Reset();
         Turn.ChangeState(move);
         if (move.SelectedUnit != null && move.SelectedUnit.IsAlive)

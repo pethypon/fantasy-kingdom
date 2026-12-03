@@ -58,7 +58,7 @@ public static partial class SpecialSkillRuntime
         reason = definition == null ? "駒固有能力が未設定です" : definition.ConfigurationError;
         if (reason != null) return false;
         if (caster == null || !caster.IsAlive || caster.type != Type.Unit) { reason = "駒が行動できません"; return false; }
-        if (SummonTurnRules.AttackLocked(caster) && (SummonTurnRules.IsAttackSkill(definition.ability) || IsSpiritOrShieldSkill(definition.ability)))
+        if (SummonTurnRules.AttackLocked(caster) && SummonTurnRules.FixedSkillBlocked(caster,definition.ability))
         { reason = SummonTurnRules.AttackReasonFor(caster); return false; }
         if (definition.IsPassive) { reason = "常時能力です"; return false; }
         if (caster.RuntimeSystems?.MapCreate?.Environment?.IsInCaveTransit(caster) == true) { reason = "洞窟を移動中です"; return false; }
@@ -137,6 +137,7 @@ public static partial class SpecialSkillRuntime
                 succeeded = ExecuteAuthorized(command, systems, systems.TurnGenerator != null ? systems.TurnGenerator.Context.Turn : 0, out reason); break;
         }
         if (!succeeded) return false;
+        if(SummonTurnRules.IsAttackSkill(definition.ability)) systems.TurnGenerator?.Simultaneous?.Recovery.RecordHostile(caster);
         BoardActorAnimation.NotifySkill(caster, command.Target != null ? (Vector3?)command.Target.transform.position : null);
         // Confirmed actions alone consume their authored AP; no implicit random-skill discount.
         systems.MoveUndoSystem?.Clear();

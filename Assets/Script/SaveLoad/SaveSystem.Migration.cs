@@ -25,7 +25,7 @@ public static partial class SaveSystem
     {
         Migrate_V0_to_V1, Migrate_V1_to_V2, Migrate_V2_to_V3, Migrate_V3_to_V4,
         Migrate_V4_to_V5, Migrate_V5_to_V6, Migrate_V6_to_V7, Migrate_V7_to_V8, Migrate_V8_to_V9, Migrate_V9_to_V10,
-        Migrate_V10_to_V11, Migrate_V11_to_V12, Migrate_V12_to_V13, Migrate_V13_to_V14, Migrate_V14_to_V15
+        Migrate_V10_to_V11, Migrate_V11_to_V12, Migrate_V12_to_V13, Migrate_V13_to_V14, Migrate_V14_to_V15, Migrate_V15_to_V16
     };
     public static bool ValidateMigrationChain(out string reason)
     {
@@ -49,6 +49,17 @@ public static partial class SaveSystem
     }
 
     static void Migrate_V14_to_V15(GameSaveData data) { data.HasSimultaneousMode = false; data.Simultaneous = null; }
+    static void Migrate_V15_to_V16(GameSaveData data)
+    {
+        // Missing new fields retain the v0.2 profile. Never upgrade an in-progress match's rules.
+        if(data.HasSimultaneousMode && data.Simultaneous != null)
+        {
+            data.Simultaneous.attackCooldowns=new List<SimultaneousRuntime.Cooldown>();
+            if(data.Simultaneous.resources != null && data.Simultaneous.resources.fatigueClocks == null)
+                data.Simultaneous.resources.fatigueClocks=new List<SimultaneousResourceRules.FatigueClock>();
+            data.Simultaneous.recovery=null;
+        }
+    }
 
     static void Migrate_V13_to_V14(GameSaveData data) => data.FixedHomelands = false;
 

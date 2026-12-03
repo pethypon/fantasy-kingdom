@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>One main-thread transaction owner. Player input state is independent of AI and the round clock.</summary>
-public sealed class SimultaneousRuntime : IDisposable
+public sealed partial class SimultaneousRuntime : IDisposable
 {
     [Serializable] public sealed class Cooldown { public string actor; public double remaining; }
     [Serializable] public sealed class Snapshot
@@ -16,6 +16,8 @@ public sealed class SimultaneousRuntime : IDisposable
         public SimultaneousResourceRules.Snapshot resources;
         public List<Cooldown> cooldowns = new List<Cooldown>();
         public List<Cooldown> summonAttackLocks = new List<Cooldown>();
+        public List<Cooldown> attackCooldowns = new List<Cooldown>();
+        public SimultaneousRecoveryRules.Snapshot recovery;
         public bool Valid(int expectedRound)
         {
             if (string.IsNullOrEmpty(settingsJson) || settingsJson.Length > 16384) return false;
@@ -31,6 +33,9 @@ public sealed class SimultaneousRuntime : IDisposable
                     || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.unitActionIntervalSeconds) return false;
                 ids.Clear();
                 foreach(var c in summonAttackLocks) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.summonAttackLockSeconds) return false;
+                ids.Clear();
+                if(attackCooldowns != null) foreach(var c in attackCooldowns) if(c == null || string.IsNullOrEmpty(c.actor) || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.normalAttackCycleSeconds) return false;
+                if(recovery != null && !recovery.Valid) return false;
                 return true;
             }
             finally { UnityEngine.Object.DestroyImmediate(rules); }
@@ -38,6 +43,9 @@ public sealed class SimultaneousRuntime : IDisposable
     }
     readonly TurnGenerator turn;
     readonly SimultaneousResourceRules resources = new SimultaneousResourceRules();
+    readonly Func<Status,bool> windingUpQuery;
+    public SimultaneousResourceRules Resources => resources;
+    public SimultaneousRecoveryRules Recovery { get; } = new SimultaneousRecoveryRules();
     readonly Dictionary<string,double> ready = new Dictionary<string,double>();
     readonly Dictionary<string,double> summonAttackReady = new Dictionary<string,double>();
     readonly List<string> expired = new List<string>();
@@ -57,7 +65,7 @@ public sealed class SimultaneousRuntime : IDisposable
     public bool RewardPaused => rewardPaused;
     public bool Paused => boundary || rewardPaused || turn.IsGameOver || Time.timeScale <= 0
         || GameMenuUI.Instance != null && GameMenuUI.Instance.IsOpen;
-    public bool CanSave => !boundary && !rewardPaused && depth == 0 && third == null;
+    public bool CanSave => !boundary && !rewardPaused && depth == 0 && third == null && attacks.Count == 0;
     public double Elapsed { get; private set; }
     public double RoundRemaining => Math.Max(0, Settings.roundSeconds-roundElapsed);
     public long BoardRevision { get; private set; }
@@ -68,6 +76,8 @@ public sealed class SimultaneousRuntime : IDisposable
     public SimultaneousRuntime(TurnGenerator owner, Snapshot saved = null, bool legacy = false)
     {
         turn = owner;
+        windingUpQuery=IsWindingUp;
+        if(owner?.Systems?.FactionState != null) owner.Systems.FactionState.Simultaneous = this;
         Settings = SimultaneousSettings.Active.Copy();
         if (legacy) Settings.enabled = false;
         if (saved != null)
@@ -77,8 +87,10 @@ public sealed class SimultaneousRuntime : IDisposable
             Elapsed = saved.elapsed; roundElapsed = saved.roundElapsed; backlog = saved.backlog;
             priority = saved.priority; BoardRevision = ActionRevision = saved.revision;
             resources.Restore(saved.resources);
+            Recovery.Restore(saved.recovery);
             foreach(var c in saved.cooldowns) ready[c.actor]=Elapsed+c.remaining;
             foreach(var c in saved.summonAttackLocks) summonAttackReady[c.actor]=Elapsed+c.remaining;
+            if(saved.attackCooldowns != null) foreach(var c in saved.attackCooldowns) attackReady[c.actor]=Elapsed+c.remaining;
         }
     }
     public void Start()
@@ -103,6 +115,7 @@ public sealed class SimultaneousRuntime : IDisposable
         if (Paused || !initialized) { reason="一時停止中です"; return false; }
         if (actor == null) return true; // Construction/recruitment are faction transactions, not unit actions.
         if (!actor.IsAlive) { reason="この駒は行動できません"; return false; }
+        if(IsWindingUp(actor) && !resolvingAttack) { reason="攻撃の予備動作中です"; return false; }
         if (depth > 0 && committingActor == actor) return true;
         if (ready.TryGetValue(actor.ReflectionLifeId,out double until) && until > Elapsed)
         { reason=$"行動待機　{until-Elapsed:0.0}秒"; return false; }
@@ -118,7 +131,7 @@ public sealed class SimultaneousRuntime : IDisposable
         finally { depth--; committingActor=null; if(success) RecordAction(actor); }
     }
     public void RegisterSummonedActor(Status actor)
-    { if(actor != null) summonAttackReady[actor.ReflectionLifeId]=Elapsed+Settings.summonAttackLockSeconds; }
+    { if(actor != null) { summonAttackReady[actor.ReflectionLifeId]=Elapsed+Settings.summonAttackLockSeconds; Recovery.RegisterActor(actor,Settings); } }
     public bool IsSummonAttackLocked(Status actor)
         => actor != null && summonAttackReady.TryGetValue(actor.ReflectionLifeId,out var at) && at > Elapsed;
     public void RecordAction(Status actor)
@@ -130,17 +143,35 @@ public sealed class SimultaneousRuntime : IDisposable
     public void Tick(double delta, Action playerInput)
     {
         if(!Enabled || disposed || !initialized) return;
-        if(turn.IsGameOver) { StopAI(); return; }
+        if(turn.IsGameOver) { CancelAllAttacks("終局"); StopAI(); return; }
         if(Paused) return;
-        var watch=System.Diagnostics.Stopwatch.StartNew();
+        long began=System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             if(Finite(delta) && delta > 0) backlog += delta;
-            double step=Math.Min(backlog,Math.Max(0,Settings.roundSeconds-roundElapsed));
-            backlog-=step; Elapsed+=step; roundElapsed+=step;
-            long resourceRevision=resources.Revision;
-            resources.Tick(turn.Systems,Settings,step);
-            if(resources.Revision != resourceRevision) BoardRevision++;
+            // Catch up in bounded chronological slices. Never accept present input while a past deadline is pending.
+            int slices=0;
+            while(backlog > 1e-9 && slices++ < 128 && !Paused)
+            {
+                double step=Math.Min(backlog,Math.Max(0,Settings.roundSeconds-roundElapsed));
+                step=Math.Min(step,Math.Min(.1,NextAttackDeadline()));
+                step=Math.Min(step,resources.NextDeadline(Settings));
+                step=Math.Min(step,Recovery.NextDeadline(Settings));
+                if(step < 1e-9) step=Math.Min(backlog,1e-8);
+                backlog-=step; Elapsed+=step; roundElapsed+=step;
+                long resourceRevision=resources.Revision;
+                resources.Tick(turn.Systems,Settings,step);
+                long recoveryRevision=Recovery.Revision;
+                long recoveryCombatRevision=Recovery.CombatRevision;
+                Recovery.Tick(turn.Systems,Settings,step,windingUpQuery);
+                if(resources.Revision != resourceRevision || Recovery.Revision != recoveryRevision) BoardRevision++;
+                if(Recovery.CombatRevision != recoveryCombatRevision) ActionRevision++;
+                ReconcileReservations();
+                ResolveDueAttacks();
+                if(turn.IsGameOver) { CancelAllAttacks("終局"); return; }
+                if(roundElapsed+1e-8 >= Settings.roundSeconds && independentRounds.Count < 8) { AdvanceRound(); return; }
+            }
+            if(backlog > 1e-7) return;
             PumpIndependent();
             if(roundElapsed >= Settings.roundSeconds && independentRounds.Count < 8) { AdvanceRound(); return; }
             if(turn.DeveloperPlayerAIEnabled) turn.Systems.InputHintUI?.SetHints("自動操作　[F8] 手動へ　[中ドラッグ] カメラ");
@@ -173,7 +204,7 @@ public sealed class SimultaneousRuntime : IDisposable
             priority=1-priority;
 
         }
-        finally { LastTickMilliseconds=watch.Elapsed.TotalMilliseconds; MaximumTickMilliseconds=Math.Max(MaximumTickMilliseconds,LastTickMilliseconds); }
+        finally { LastTickMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-began)*1000.0/System.Diagnostics.Stopwatch.Frequency; MaximumTickMilliseconds=Math.Max(MaximumTickMilliseconds,LastTickMilliseconds); }
     }
     void PumpIndependent()
     {
@@ -212,6 +243,8 @@ public sealed class SimultaneousRuntime : IDisposable
             foreach(var id in expired) ready.Remove(id);
             expired.Clear(); foreach(var pair in summonAttackReady) if(pair.Value <= Elapsed) expired.Add(pair.Key);
             foreach(var id in expired) summonAttackReady.Remove(id);
+            expired.Clear(); foreach(var pair in attackReady) if(pair.Value <= Elapsed) expired.Add(pair.Key);
+            foreach(var id in expired) attackReady.Remove(id);
         }
         finally { boundary=false; }
         if(!turn.IsGameOver) PrepareRewards();
@@ -266,19 +299,22 @@ public sealed class SimultaneousRuntime : IDisposable
     }
     public Snapshot Capture()
     {
-        if(!CanSave) throw new InvalidOperationException("共通ラウンドの処理中です。完了後に保存してください。");
+        if(!CanSave) throw new InvalidOperationException("攻撃予備動作・共通ラウンド等の処理完了後に保存してください。");
         var snapshot=new Snapshot { settingsJson=JsonUtility.ToJson(Settings),elapsed=Elapsed,roundElapsed=roundElapsed,backlog=backlog,
-            round=turn.Context.Turn,priority=priority,revision=BoardRevision,resources=resources.Capture() };
+            round=turn.Context.Turn,priority=priority,revision=BoardRevision,resources=resources.Capture(),recovery=Recovery.Capture() };
         var alive=new HashSet<string>();
         var actors=CombatRegistry.Enumerate();
         while(actors.MoveNext()) if(actors.Current != null && actors.Current.IsAlive) alive.Add(actors.Current.ReflectionLifeId);
         foreach(var pair in ready) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.cooldowns.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
         foreach(var pair in summonAttackReady) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.summonAttackLocks.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
+        foreach(var pair in attackReady) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.attackCooldowns.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
         return snapshot;
     }
     public void Dispose()
     {
         if(disposed) return; disposed=true;
+        CancelAllAttacks("終了");
+        if(turn.Systems?.FactionState?.Simultaneous == this) turn.Systems.FactionState.Simultaneous=null;
         StopAI(); (third as IDisposable)?.Dispose(); third=null;
         if(rewardPanel != null) UnityEngine.Object.Destroy(rewardPanel);
         if(Settings != null) UnityEngine.Object.Destroy(Settings);

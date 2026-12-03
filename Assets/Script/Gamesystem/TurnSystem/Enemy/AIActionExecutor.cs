@@ -233,6 +233,19 @@ public class AIActionExecutor
             || !_moveGen.mapcreate.CanAttackAcrossTerrain(unit, target.transform.position))) return false;
         if (!_apSystem.CanAct(ActorTeam, APSystem.ActionType.Attack, unit)) return false;
 
+        if(_turnGen.Simultaneous?.CombatV03 == true)
+        {
+            int before=target.HP;
+            bool started=_turnGen.Simultaneous.TryStartAttack(unit,target,out var rejected,success=> {
+                if(!success || target == null) return;
+                bool killed=!target.IsAlive && target.team != ActorTeam;
+                if(killed) _totalKills++;
+                RecordAttackLearning(unit,target,before,target.HP,killed,Mathf.Max(0,before-target.HP));
+            });
+            if(!started) return Fail(rejected ?? "attack_command_rejected");
+            return true;
+        }
+
         int hpBefore = target.HP;
         int expectedHpLoss = AIActionEvaluator.EstimateEffectiveSpecialDamage(unit, target, board, out var expectedVictim);
         if (expectedVictim != target) expectedHpLoss = 0;

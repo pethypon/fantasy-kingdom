@@ -39,6 +39,7 @@ public class SummonSystem : MonoBehaviour
     private BuildCursorController _cursor;
     private bool canPlace;
     readonly SummonTurnRules turnRules = new SummonTurnRules();
+    public double SummonCooldownRemaining(Team team) => turnRules.CooldownRemaining(team);
     public int SummonsThisTurn(Team team) => turnRules.Used(team);
     public CampaignRewards Rewards => factionState?.Rewards;
     public int SummonAPCost(UnitData data) => data == null ? 0 : turnGenerator?.Simultaneous?.Enabled == true

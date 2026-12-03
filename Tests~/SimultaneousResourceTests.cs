@@ -54,14 +54,17 @@ public static class SimultaneousResourceTests
     }
     static void Search()
     {
-        var attacker=new SimUnit {Id=1,Team=Team.Enemy,Kind=Kind.Knight,Type=Type.Unit,HP=100,MaxHP=100,ATK=10,Fatigue=3,NormalAttacksThisTurn=16,Position=new Vector3Int(2,0,2)};
-        var target=new SimUnit {Id=2,Team=Team.Player,Kind=Kind.Knight,Type=Type.Unit,HP=1000,MaxHP=1000,Position=new Vector3Int(3,0,2)};
-        var board=new SimBoardState {Simultaneous=true,FatigueMaximum=3,EnemyAP=60,PlayerAP=60,Units=new List<SimUnit>{attacker,target},
+        var attacker=new SimUnit {Id=1,Team=Team.Enemy,Kind=Kind.Knight,Type=Type.Unit,HP=100,MaxHP=100,ATK=10,Fatigue=3,FatigueRecovery=5,NormalAttacksThisTurn=16,Position=new Vector3Int(2,0,2)};
+        var target=new SimUnit {Id=2,Team=Team.Player,Kind=Kind.Knight,Type=Type.Unit,HP=1000,MaxHP=1000,Position=new Vector3Int(2,0,3)};
+        var board=new SimBoardState {Simultaneous=true,FatigueMaximum=3,EnemyAP=60,PlayerAP=60,EnemyAPReset=60,PlayerAPReset=60,Units=new List<SimUnit>{attacker,target},
             MapTiles=new HashSet<Vector3Int>(),EnemyCrystalPos=Vector3Int.zero,PlayerCrystalPos=new Vector3Int(7,0,7),
             EnemyBuildingCounts=new Dictionary<FacilityKind,int>(),PlayerBuildingCounts=new Dictionary<FacilityKind,int>()};
         for(int x=0;x<8;x++)for(int z=0;z<8;z++)board.MapTiles.Add(new Vector3Int(x,0,z));board.RebuildOccupied();
         var attack=new SimAction {Type=SimActionType.Attack,ActorTeam=Team.Enemy,UnitId=1,TargetUnitId=2,APCost=board.CalcAttackCost(attacker)};
-        Check("search allows third and subsequent ordinary attack",board.ApplyAction(attack) && board.ApplyAction(attack) && target.HP<1000);
+        bool first=board.ApplyAction(attack);
+        Check("search rejects zero-time repeated attack",first && !board.ApplyAction(attack));
+        board.AdvanceSimulationTime(.75);
+        Check("search allows subsequent ordinary attack after real interval",board.ApplyAction(attack) && target.HP<1000);
         Check("search fatigue stays capped",attacker.Fatigue==3);
         board.Simultaneous=false;int before=target.HP;
         Check("legacy search still enforces attack quota",!board.ApplyAction(attack) && target.HP==before);

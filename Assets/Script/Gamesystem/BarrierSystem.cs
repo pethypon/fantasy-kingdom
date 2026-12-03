@@ -89,6 +89,7 @@ public static class BarrierSystem
     /// <summary>Call after assigning HP. Every healing/loss path shares the same full-HP clock.</summary>
     public static void RecordHpChange(Status actor, int previousHP, int nextHP)
     {
+        if (nextHP < previousHP) SimultaneousResourceRules.Runtime(actor)?.Recovery.RecordLoss(actor);
         if (!UsesBarrier(actor)) return;
         var state = actor.BarrierRecovery;
         if (state == null || state.RuleRevision != RecoveryRuleRevision)
@@ -106,7 +107,7 @@ public static class BarrierSystem
         }
     }
     /// <summary>Compatibility callback for absorbed hits/stripping. Barrier loss alone never resets R2 recovery.</summary>
-    public static void RecordDamage(Status actor) { }
+    public static void RecordDamage(Status actor) => SimultaneousResourceRules.Runtime(actor)?.Recovery.RecordLoss(actor);
     public static void RecordNegatedHit(Status actor) { }
     public static void ProcessOwnerTurnStart(Team team, int round)
     {
@@ -130,7 +131,7 @@ public static class BarrierSystem
     { if (BarrierCombatSettings.Active.recoveryAtOwnerTurnStart) ProcessActorBoundary(actor, round, true); }
     static void ProcessActorBoundary(Status actor, int round, bool atStart)
     {
-        if (!UsesBarrier(actor) || !actor.IsAlive) return;
+        if (!UsesBarrier(actor) || !actor.IsAlive || SimultaneousRecoveryRules.Active(actor)) return;
         var state = actor.BarrierRecovery;
         if (state == null || state.RuleRevision != RecoveryRuleRevision) actor.BarrierRecovery = state = CopyState(state);
         if (state.LastProcessedRound == round) return;

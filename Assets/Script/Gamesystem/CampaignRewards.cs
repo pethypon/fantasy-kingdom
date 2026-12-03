@@ -67,6 +67,13 @@ public sealed class CampaignRewards
         && player.Valid(settings, round) && enemy.Valid(settings, round);
 
     public CampaignRewardAccount Account(Team team) => team == Team.Player ? player : team == Team.Enemy ? enemy : null;
+    /// <summary>Public, symmetric non-kill supply; cap and account rules are shared with reward choices.</summary>
+    public void GrantSouls(Team team, int amount)
+    {
+        var account = Account(team);
+        if (account != null && settings != null && amount > 0)
+            account.souls = (int)Math.Min(settings.soulCap, (long)account.souls + amount);
+    }
     public int Cost(UnitData data) => RecruitmentCost(data == null ? Kind.None : data.kind, data?.soulCostOverride ?? 0, settings.summonCost);
 
     public static int RecruitmentCost(Kind kind, int authoredCost, int standardCost)

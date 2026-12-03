@@ -7,6 +7,7 @@ using UnityEngine;
 /// </summary>
 public class FactionState : MonoBehaviour
 {
+    internal SimultaneousRuntime Simultaneous { get; set; }
     public CampaignRewards Rewards { get; internal set; }
 
     // ==== 共有型定義（既存コードとの互換性維持） ====
@@ -122,7 +123,8 @@ public class FactionState : MonoBehaviour
             default: throw new System.ArgumentOutOfRangeException(nameof(team));
         }
     }
-    public int GetAP(Team team) => GetAPData(team).Current;
+    public int GetAP(Team team) => Simultaneous?.Enabled == true && (team == Team.Player || team == Team.Enemy)
+        ? Simultaneous.AvailableAP(team) : GetAPData(team).Current;
     public void SetAP(Team team, int value)
     {
         var data = GetAPData(team);

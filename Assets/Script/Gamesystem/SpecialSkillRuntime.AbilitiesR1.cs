@@ -138,6 +138,13 @@ public static partial class SpecialSkillRuntime
     }
     public static bool HasFreeMoveAP(Status actor) => HasFreeAP(actor, true);
     public static bool HasFreeAttackAP(Status actor) => HasFreeAP(actor, false);
+    internal static AbilityResetScope FreeAttackScope(Status actor) => TryFreeAPScope(actor,false,out var scope) ? scope : AbilityResetScope.Unconfigured;
+    internal static void ConsumeReservedFreeAttack(Status actor,AbilityResetScope scope)
+    {
+        if(actor == null || scope == AbilityResetScope.Unconfigured) return;
+        State(actor).scoutFreeAttackUsed=true; State(actor).scoutAttackUsedScope=scope;
+        CombatRuleTelemetry.Record("ability_trigger",actor,actor,"ScoutFreeAttack");
+    }
     public static void ConsumeFreeAP(Status actor, bool movement)
     {
         if (!TryFreeAPScope(actor, movement, out var scope)) return;
