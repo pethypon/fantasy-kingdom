@@ -41,6 +41,7 @@ public static class SimultaneousValidationSession
         if(profile == "B" || profile == "C") { settings.ApplyV03P0();settings.normalAttackWindupSeconds=profile == "B" ? 0 : .6f;settings.summonPolicy=SimultaneousSummonPolicy.Cooldown;settings.summonAttackLockSeconds=15; }
         if(profile == "D") settings.ApplyV03P0();
         if(profile == "E") settings.ApplyV03P1();
+        if(profile == "V06") settings.ApplyV06();
         if(Environment.GetEnvironmentVariable("FK_SIM_P2_ECONOMY")=="1") settings.fractionalProduction=true;
         if(Environment.GetEnvironmentVariable("FK_SIM_P2_GROUP")=="1") settings.groupMovement=true;
         settings.enabled=Environment.GetEnvironmentVariable("FK_SIM_LEGACY")!="1";
@@ -78,6 +79,19 @@ public static class SimultaneousValidationSession
                 if(button!=null && bootFrame<0) { UnityEngine.Random.InitState(int.TryParse(Environment.GetEnvironmentVariable("FK_SIM_SEED"),out int seed)?seed:12345); button.onClick.Invoke(); bootFrame=Time.frameCount; return; }
                 turn=UnityEngine.Object.FindFirstObjectByType<TurnGenerator>();
                 if(turn==null || !(turn.CurrentState is PlayerMove) || Time.frameCount-bootFrame<10) return;
+                if(Environment.GetEnvironmentVariable("FK_REALTIME_V06_SAVE_ONLY")=="1")
+                {RealtimeV06SaveTests.Run(turn);Finish(0);return;}
+                if(Environment.GetEnvironmentVariable("FK_REALTIME_V06_TEST")=="1")
+                {
+                    RealtimeV06ClockTests.Core();RealtimeV06TimingTests.Core();RealtimeV06TimingTests.SnapshotCore();
+                    RealtimeV06EconomyTests.Core();RealtimeV06EffectsTests.Core();
+                    RealtimeV06TimingTests.Catalog(turn.Systems,output);RealtimeV06AbilityAudit.Run(turn,output);
+                    RealtimeV06CommandTests.Run(turn);RealtimeV06EconomyTests.Run(turn);
+                    RealtimeV06CounterTests.Run(turn);
+                    RealtimeV06ConstructionTests.Run(turn);
+                    RealtimeV06SaveTests.Run(turn);
+                    Finish(0);return;
+                }
                 if(Environment.GetEnvironmentVariable("FK_COMBAT_TEST")=="1")
                 {
                     CombatV03AttackTests.Run(turn);

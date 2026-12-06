@@ -225,7 +225,7 @@ public sealed class ThirdFactionTacticalAI
             s.SkillSystem.ExecuteAreaSkill(u, skill, areaTargets);
         }
         else s.SkillSystem.ExecuteSkill(u, selected, skill);
-        u.SkillCooldown = (int)skill.Rarity + 1;
+        u.SkillCooldown = (int)skill.Rarity + 1; if(SpecialSkillRuntime.IsRealtime(u)) SpecialSkillRuntime.MarkLegacySkillConsumed(u,u.SkillCooldown);
         return true;
     }
     static bool ContainsXZ(List<Vector3Int> cells, Vector3Int target)

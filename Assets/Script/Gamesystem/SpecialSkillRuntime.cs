@@ -13,7 +13,7 @@ public static partial class SpecialSkillRuntime
     public static void ResetForMatch()
     {
         ResetRuleCaches(); EndTurnSpecials(); movementBatchDepth = 0; movementHits.Clear();
-        CombatRuleTelemetry.Reset(); ResetHpHistory();
+        CombatRuleTelemetry.Reset(); ResetHpHistory(); ResetRealtimeTracking();
         var actors = new List<Status>(); CombatRegistry.Collect(actors);
         foreach (var actor in actors) { actor.Special = new SpecialState(); actor.NaturalRecovery = new NaturalRecoveryState(); actor.ResetBarrier(); }
     }
@@ -33,7 +33,12 @@ public static partial class SpecialSkillRuntime
     }
     public static void InvalidateRules() => knightCacheFrame = -1;
     public static SpecialSkillDefinition Definition(Status actor) => actor != null ? actor.GrowthData?.specialSkill : null;
-    public static SpecialState State(Status actor) => actor == null ? null : actor.Special ?? (actor.Special = new SpecialState());
+    public static SpecialState State(Status actor)
+    {
+        if (actor == null) return null;
+        var state = actor.Special ?? (actor.Special = new SpecialState());
+        TrackRealtimeActor(actor); return state;
+    }
     public static Status FindActor(string lifeId)
     {
         if (string.IsNullOrEmpty(lifeId)) return null;
@@ -55,15 +60,27 @@ public static partial class SpecialSkillRuntime
     public static bool CanUse(Status caster, GameSystems systems, int berserkerStage, out string reason)
     {
         var definition = Definition(caster);
+        var runtime = systems?.TurnGenerator?.Simultaneous;
+        bool resolvingRealtime = IsRealtime(caster) && runtime?.IsResolvingSkill == true;
         reason = definition == null ? "駒固有能力が未設定です" : definition.ConfigurationError;
         if (reason != null) return false;
+        if (IsRealtime(caster) && !AbilityTiming(caster).IsValid)
+        { reason = "試合開始時の能力設定に登録されていません"; return false; }
         if (caster == null || !caster.IsAlive || caster.type != Type.Unit) { reason = "駒が行動できません"; return false; }
         if (SummonTurnRules.AttackLocked(caster) && SummonTurnRules.FixedSkillBlocked(caster,definition.ability))
         { reason = SummonTurnRules.AttackReasonFor(caster); return false; }
         if (definition.IsPassive) { reason = "常時能力です"; return false; }
+        if(IsRealtime(caster) && !resolvingRealtime)
+        {
+            if(!runtime.CanAct(caster,out reason))return false;
+            var timing=AbilityTiming(caster);
+            if(timing.Hostile && runtime.PostMoveAttackDelayRemaining(caster)>1e-8) {reason="攻撃準備中です";return false;}
+            if(timing.VoluntaryMovement && runtime.MoveCooldownRemaining(caster)>1e-8) {reason="移動待機中です";return false;}
+            if(timing.ReplacesNormalAttack && runtime.AttackCooldownRemaining(caster)>1e-8) {reason="攻撃待機中です";return false;}
+        }
         if (caster.RuntimeSystems?.MapCreate?.Environment?.IsInCaveTransit(caster) == true) { reason = "洞窟を移動中です"; return false; }
         if (StatusEffectSystem.IsStunned(caster) || !AttackPatterns.CanUseSkills(caster) || StatusEffectSystem.HasDebuff(caster, StatusEffectType.Seal)) { reason = "スキルを使用できない状態です"; return false; }
-        if (State(caster).cooldown > 0 || State(caster).ritualActive || State(caster).holyKnightTurns > 0 || State(caster).holyKnightRecoveryLock) { reason = "能力の準備・発動中です"; return false; }
+        if ((IsRealtime(caster) ? !resolvingRealtime && CooldownRemaining(caster) > 0 : State(caster).cooldown > 0) || State(caster).ritualActive || State(caster).holyKnightTurns > 0 || State(caster).holyKnightRecoveryLock) { reason = "能力の準備・発動中です"; return false; }
         if (definition.ability == UnitSpecialSkill.BerserkerRage)
         {
             int next = Mathf.Clamp(State(caster).berserkerStage, 0, 5) + 1;
@@ -72,7 +89,7 @@ public static partial class SpecialSkillRuntime
         }
         if (definition.ability == UnitSpecialSkill.DragonKnightPierce && State(caster).dragonKnightGauge < 2)
         { reason = "通常攻撃を2回使用してゲージをためてください"; return false; }
-        int cost = GetAPCost(caster, berserkerStage);
+        int cost = resolvingRealtime ? runtime.ResolvingSkillCost : GetAPCost(caster, berserkerStage);
         if (cost < 0 || cost > APSystem.MaximumSkillAP) { reason = "スキルの消費AP設定を確認してください"; return false; }
         if (systems?.FactionState == null || systems.APSystem == null || systems.FactionState.GetAP(caster.team) < cost) { reason = "行動ポイント不足です"; return false; }
         reason = null; return true;
@@ -81,6 +98,8 @@ public static partial class SpecialSkillRuntime
     public static bool TryExecute(SpecialSkillCommand command, GameSystems systems, out string reason)
     {
         var simultaneous = systems?.TurnGenerator?.Simultaneous;
+        if (simultaneous?.Settings.combatVersion >= 6 && !simultaneous.IsResolvingSkill)
+            return simultaneous.TryStartSkill(command, out reason);
         if (simultaneous?.Enabled == true && !simultaneous.IsCommitting)
         {
             string actionReason = null;
@@ -96,7 +115,8 @@ public static partial class SpecialSkillRuntime
         var caster = command?.Caster;
         if (!CanUse(caster, systems, command?.BerserkerStage ?? 0, out reason) || !IsLegalTarget(caster, command.Target, out reason)) return false;
         var definition = Definition(caster);
-        int actionCost = GetAPCost(caster, command.BerserkerStage);
+        int actionCost = IsRealtime(caster) && systems.TurnGenerator.Simultaneous.IsResolvingSkill
+            ? systems.TurnGenerator.Simultaneous.ResolvingSkillCost : GetAPCost(caster, command.BerserkerStage);
         if (definition.ability == UnitSpecialSkill.MagicRitual)
         {
             if (command.Sacrifices == null || command.Sacrifices.Count == 0 || command.Sacrifices.Count > definition.sacrificeLimit) { reason = "供儀対象の人数を確認してください"; return false; }
@@ -144,7 +164,8 @@ public static partial class SpecialSkillRuntime
         systems.FactionState.ModifyAP(caster.team, -actionCost);
         if(systems.TurnGenerator?.Simultaneous?.CombatV03 == true)
             SimultaneousResourceRules.AddFatigue(caster,1+GameConstants.GetExtraFatiguePerAction(caster.kind));
-        State(caster).cooldown = definition.cooldown;
+        if (IsRealtime(caster)) MarkRealtimeSkillResolved(command);
+        else State(caster).cooldown = definition.cooldown;
         systems.AICommander?.ObserveSpecialSkill(command);
         if (caster.team == Team.Player || systems.VisionGenerator != null
             && systems.VisionGenerator.IsInVisionXZ(Team.Player, caster.transform.position))
@@ -167,7 +188,8 @@ public static partial class SpecialSkillRuntime
     public static bool TryGetSniperTarget(Status actor, out Status target)
     {
         target = null;
-        if (actor == null || !State(actor).sniperActive || State(actor).ownerTurn < State(actor).sniperFireTurn) return false;
+        if (actor == null || !State(actor).sniperActive
+            || (IsRealtime(actor) ? RealtimeNowMs(actor) < State(actor).sniperReadyAtMs : State(actor).ownerTurn < State(actor).sniperFireTurn)) return false;
         target = FindActor(State(actor).sniperTargetId);
         return target != null && target.IsAlive && NeutralFactionSystem.AreHostile(actor, target);
     }
@@ -234,6 +256,7 @@ public static partial class SpecialSkillRuntime
 
     public static void OnOwnerTurnStart(GameSystems systems, Team team, int round)
     {
+        if (systems?.TurnGenerator?.Simultaneous?.Settings.combatVersion >= 6) return;
         var actors = new List<Status>(); CombatRegistry.Collect(actors);
         BeginTurnSpecials(actors);
         try
@@ -251,7 +274,7 @@ public static partial class SpecialSkillRuntime
     }
     public static void OnActorTurnStart(Status actor, GameSystems systems, int round)
     {
-            if (actor == null || !actor.IsAlive) return;
+            if (actor == null || !actor.IsAlive || IsRealtime(actor)) return;
             var s = State(actor); if (s.lastRound == round) return;
             int previousOwnerTurn = s.ownerTurn;
             s.lastRound = round; s.ownerTurn++;
@@ -273,6 +296,7 @@ public static partial class SpecialSkillRuntime
         if (actor == null || GridHelper.ToGridXZ(from) == GridHelper.ToGridXZ(to)) return;
         BoardActorAnimation.NotifyMove(actor, from);
         var s = State(actor); s.moved = true; s.stationaryTurns = 0;
+        if (IsRealtime(actor)) { s.lastMoveAtMs = RealtimeNowMs(actor); InvalidateRealtimeSchedule(); }
         actor.HasMovedThisTurn = true;
         long before = HpRevision;
         ProcessMovementHazards(actor, from, to, systems);
@@ -283,11 +307,12 @@ public static partial class SpecialSkillRuntime
     {
         if (attacker == null) return;
         var s = State(attacker); s.attacked = true; s.ninjaCharge = 0;
+        if (IsRealtime(attacker)) { s.lastAttackAtMs = RealtimeNowMs(attacker); InvalidateRealtimeSchedule(); }
         var d = Definition(attacker);
         if (normalAttack && d != null && d.enabledForPlay && d.ability == UnitSpecialSkill.SamuraiCounter && d.samuraiGaugeMax > 0 && d.samuraiGaugeGain >= 0)
-        { bool wasFull = s.samuraiGauge >= d.samuraiGaugeMax; s.samuraiGauge = (int)System.Math.Min(d.samuraiGaugeMax, (long)s.samuraiGauge + d.samuraiGaugeGain); if (!wasFull && s.samuraiGauge >= d.samuraiGaugeMax) s.samuraiMaxTurns = 3; }
+        { bool wasFull = s.samuraiGauge >= d.samuraiGaugeMax; s.samuraiGauge = (int)System.Math.Min(d.samuraiGaugeMax, (long)s.samuraiGauge + d.samuraiGaugeGain); if (!wasFull && s.samuraiGauge >= d.samuraiGaugeMax) s.samuraiMaxTurns = 3; if (IsRealtime(attacker) && !wasFull && s.samuraiGauge >= d.samuraiGaugeMax) s.samuraiGaugeExpiresAtMs = RealtimeNowMs(attacker) + 90000; }
         if (normalAttack && d != null && d.ability == UnitSpecialSkill.BerserkerRage) s.berserkerStage = 0;
-        if (normalAttack && d != null && d.ability == UnitSpecialSkill.MagicSniperLock && s.ownerTurn >= s.sniperFireTurn) s.sniperTargetId = null;
+        if (normalAttack && d != null && d.ability == UnitSpecialSkill.MagicSniperLock && (IsRealtime(attacker) ? RealtimeNowMs(attacker) >= s.sniperReadyAtMs : s.ownerTurn >= s.sniperFireTurn)) s.sniperTargetId = null;
     }
     public static void ClearTemporaryEffects(Status actor)
     { var s = State(actor); s.martyrWardTurns = s.deathCurseTurns = s.iceBindTurns = 0; s.shieldStance = false; s.nextDamageDouble = false; s.visionZeroTurns = s.scoutVisionPenaltyTurns = s.damageNullTurns = 0; s.damageNullUnused = false; s.berserkerStage = 0; s.archerEscapeTurns = 0; s.archerSnapshotIds.Clear(); s.tauntTurns = 0; s.tauntedById = null; s.assassinBoostTurns = s.assassinBoostStacks = 0; }

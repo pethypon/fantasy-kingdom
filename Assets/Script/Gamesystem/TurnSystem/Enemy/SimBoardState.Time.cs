@@ -20,7 +20,8 @@ public partial class SimBoardState
     public int OpponentAPLowerBound, OpponentAPUpperBound;
     public bool OpponentAPIsPublicEstimate = true;
     public bool ReachedCommonBoundary;
-    public bool SimulationTimeLimitReached => ReachedCommonBoundary || SimulationSeconds >= SimultaneousHorizonSeconds - 1e-7;
+    public bool CompleteRealtime;
+    public bool SimulationTimeLimitReached => !CompleteRealtime && ReachedCommonBoundary || SimulationSeconds >= SimultaneousHorizonSeconds - 1e-7;
     public sealed class SimPendingAttack
     {
         public int Actor, Target, Cost;
@@ -35,10 +36,13 @@ public partial class SimBoardState
     long nextAttackOrder;
     public double FactionActionCooldown(Team team) => team == Team.Enemy ? EnemyActionCooldown : PlayerActionCooldown;
     public bool CanActNow(SimUnit unit) => !Simultaneous || unit != null && !unit.AttackWindingUp && unit.ActionCooldown <= 1e-7;
+    public bool CanMoveNow(SimUnit unit) => CanActNow(unit) && (!CompleteRealtime || unit != null && unit.MoveCooldown<=1e-7);
+    public bool HostilePreparationReady(SimUnit unit) => !CompleteRealtime || unit != null && unit.PostMoveAttackDelay<=1e-7;
 
     void CaptureTimeModel(SimultaneousRuntime runtime, HashSet<Status> ownedAndObserved)
     {
         var rules = runtime.Settings;
+        CompleteRealtime=rules.combatVersion>=6;
         ReactionSeconds = rules.aiActionIntervalSeconds;
         UnitActionSeconds = rules.unitActionIntervalSeconds;
         AttackCycleSeconds = rules.combatVersion >= 3 ? rules.normalAttackCycleSeconds : UnitActionSeconds;
@@ -70,6 +74,8 @@ public partial class SimBoardState
         {
             SimUnit unit = FindLife(actor.ReflectionLifeId);
             if (unit == null) continue;
+            if(CompleteRealtime) unit.Timing=runtime.UnitTiming(actor);
+            if(CompleteRealtime) CaptureTimedEffects(actor,unit,actor.team==RealActorTeam,runtime.Elapsed);
             unit.TimedRecovery=rules.nonCombatRecovery && SimultaneousRecoveryRules.Eligible(actor);
             unit.TimedHealingBlocked=SimultaneousRecoveryRules.HealingBlocked(actor);
             unit.HPQuietSeconds=rules.hpQuietSeconds; unit.BarrierQuietSeconds=rules.barrierQuietSeconds;
@@ -80,19 +86,23 @@ public partial class SimBoardState
                 unit.BarrierRecoveryRemaining=runtime.Recovery.BarrierRecoveryRemaining(actor);
                 unit.ActionCooldown = runtime.ActionCooldownRemaining(actor);
                 unit.AttackCooldown = runtime.AttackCooldownRemaining(actor);
+                unit.MoveCooldown = CompleteRealtime ? runtime.MoveCooldownRemaining(actor) : 0;
+                unit.PostMoveAttackDelay = CompleteRealtime ? runtime.PostMoveAttackDelayRemaining(actor) : 0;
                 unit.SummonAttackRemaining = runtime.SummonAttackLockRemaining(actor);
                 unit.SummonAttackLocked = unit.SummonAttackRemaining > 1e-7;
                 unit.FatigueRecovery = unit.Fatigue<=0 ? 0 : IndividualFatigue ? runtime.FatigueRecoveryRemaining(actor)
                     : Math.Max(0,FatigueRecoverySeconds-GlobalFatigueFraction);
                 unit.AttackWindingUp = runtime.IsWindingUp(actor);
                 if (unit.AttackWindingUp) unit.ActionCooldown = Math.Max(unit.ActionCooldown,
-                    Math.Max(0,AttackWindupSeconds-(AttackCycleSeconds-unit.AttackCooldown)));
+                    Math.Max(0,(CompleteRealtime?unit.Timing.AttackWindupSeconds:AttackWindupSeconds)
+                        -((CompleteRealtime?unit.Timing.AttackCooldownSeconds:AttackCycleSeconds)-unit.AttackCooldown)));
             }
             else
             {
                 // Exact opponent input/cooldowns are private. Its current visible fatigue is
                 // a public status, so assume one full recovery interval rather than inspect its clock.
                 unit.ActionCooldown = unit.AttackCooldown = 0;
+                unit.MoveCooldown=unit.PostMoveAttackDelay=0;
                 unit.SummonAttackRemaining = 0; unit.SummonAttackLocked = false;
                 unit.FatigueRecovery = unit.Fatigue > 0 ? IndividualFatigue ? FatigueRecoverySeconds
                     : Math.Max(0,FatigueRecoverySeconds-GlobalFatigueFraction) : 0;
@@ -134,6 +144,7 @@ public partial class SimBoardState
         copy.EnemyReservedAP=EnemyReservedAP; copy.PlayerReservedAP=PlayerReservedAP;
         copy.OpponentAPLowerBound=OpponentAPLowerBound; copy.OpponentAPUpperBound=OpponentAPUpperBound;
         copy.OpponentAPIsPublicEstimate=OpponentAPIsPublicEstimate; copy.ReachedCommonBoundary=ReachedCommonBoundary;
+        copy.CompleteRealtime=CompleteRealtime;
         copy.nextAttackOrder=nextAttackOrder; copy.PendingAttacks.Clear();
         foreach (var attack in PendingAttacks) copy.PendingAttacks.Add(attack.Copy());
     }
@@ -142,36 +153,41 @@ public partial class SimBoardState
         var actor=GetUnit(action.UnitId); var target=GetUnit(action.TargetUnitId);
         if(actor==null || target==null || !actor.IsAlive || !target.IsAlive || actor.Team!=action.ActorTeam
             || actor.Team==target.Team || !CanActNow(actor) || actor.IsStunned || actor.SummonAttackLocked
-            || actor.AttackCooldown>1e-7 || !CanAttack(actor,target.Position)
+            || actor.AttackCooldown>1e-7 || !HostilePreparationReady(actor) || actor.ATK<=0 || !CanAttack(actor,target.Position)
             || !AttackPatterns.CanAttack(actor,actor.Direction,target.Position.x-actor.Position.x,target.Position.z-actor.Position.z)) return false;
         actor.ResetTimedRecovery();
-        actor.AttackCooldown=AttackCycleSeconds; actor.AttackWindingUp=true;
+        actor.AttackCooldown=CompleteRealtime?actor.Timing.AttackCooldownSeconds:AttackCycleSeconds; actor.AttackWindingUp=true;
         PendingAttacks.Add(new SimPendingAttack { Actor=actor.Id,Target=target.Id,Cost=action.APCost,
-            Team=actor.Team,Origin=actor.Position,Facing=actor.Direction,Remaining=AttackWindupSeconds,Order=++nextAttackOrder });
+            Team=actor.Team,Origin=actor.Position,Facing=actor.Direction,
+            Remaining=CompleteRealtime?actor.Timing.AttackWindupSeconds:AttackWindupSeconds,Order=++nextAttackOrder });
         if(actor.Team==Team.Enemy) EnemyReservedAP+=action.APCost; else PlayerReservedAP+=action.APCost;
         ResolveReadySimulationAttacks(); // zero-windup comparison uses the identical resolver
         return true;
     }
 
-    /// <summary>Advance only to the first common boundary or the bounded search horizon. No round reset.</summary>
+    /// <summary>Advance the bounded real-time horizon. v0.6 has no shared round boundary.</summary>
     public void AdvanceSimulationTime(double deltaSeconds)
     {
         if(!Simultaneous || double.IsNaN(deltaSeconds) || double.IsInfinity(deltaSeconds) || deltaSeconds<=0 || SimulationTimeLimitReached) return;
         ReconcileSimulationReservations();
-        double remaining=Math.Min(deltaSeconds,Math.Min(RoundSecondsRemaining,SimultaneousHorizonSeconds-SimulationSeconds));
+        double horizon=SimultaneousHorizonSeconds-SimulationSeconds;
+        double remaining=Math.Min(deltaSeconds,CompleteRealtime?horizon:Math.Min(RoundSecondsRemaining,horizon));
         while(remaining>1e-7 && !IsTerminal())
         {
             double step=remaining;
             foreach(var attack in PendingAttacks) if(attack.Remaining>1e-7) step=Math.Min(step,attack.Remaining);
+            if(CompleteRealtime) step=NextSimulationDeadline(step);
             if(step<=1e-7) { ResolveReadySimulationAttacks(); break; }
             AdvanceSimulationClocks(step); remaining-=step;
             ResolveReadySimulationAttacks();
+            if(CompleteRealtime) AdvanceSimulatedRecovery(0);
         }
-        if(RoundSecondsRemaining<=1e-7) ReachedCommonBoundary=true;
+        if(!CompleteRealtime && RoundSecondsRemaining<=1e-7) ReachedCommonBoundary=true;
     }
     void AdvanceSimulationClocks(double step)
     {
-        SimulationSeconds+=step; RoundSecondsRemaining=Math.Max(0,RoundSecondsRemaining-step);
+        SimulationSeconds+=step;
+        if(!CompleteRealtime) RoundSecondsRemaining=Math.Max(0,RoundSecondsRemaining-step);
         GlobalFatigueFraction=(GlobalFatigueFraction+step)%FatigueRecoverySeconds;
         APRecoveryFraction+=step;
         int ticks=(int)Math.Floor(APRecoveryFraction+1e-7);
@@ -189,6 +205,7 @@ public partial class SimBoardState
         {
             if(!unit.IsAlive || unit.Type!=Type.Unit || unit.Team!=Team.Player && unit.Team!=Team.Enemy) continue;
             unit.ActionCooldown=Math.Max(0,unit.ActionCooldown-step); unit.AttackCooldown=Math.Max(0,unit.AttackCooldown-step);
+            unit.MoveCooldown=Math.Max(0,unit.MoveCooldown-step); unit.PostMoveAttackDelay=Math.Max(0,unit.PostMoveAttackDelay-step);
             unit.SummonAttackRemaining=Math.Max(0,unit.SummonAttackRemaining-step);
             unit.SummonAttackLocked=unit.SummonAttackRemaining>1e-7;
             if(unit.Fatigue<=0) {unit.FatigueRecovery=0;continue;}
@@ -197,7 +214,14 @@ public partial class SimBoardState
             {unit.Fatigue--;unit.FatigueRecovery+=FatigueRecoverySeconds;}
             if(unit.Fatigue<=0) unit.FatigueRecovery=0;
         }
-        AdvanceSimulatedRecovery(step);
+        if(CompleteRealtime)
+        {
+            foreach(var unit in Units) if(unit.IsAlive && unit.TimedRecovery)
+            {unit.HPRecoveryRemaining-=step;unit.BarrierRecoveryRemaining-=step;}
+            if(PassiveSoulAmount>0) PassiveSoulRemaining-=step;
+            AdvanceTimedEffects(step);
+        }
+        else AdvanceSimulatedRecovery(step);
         foreach(var attack in PendingAttacks) attack.Remaining=Math.Max(0,attack.Remaining-step);
         foreach(var unit in Units)
         {

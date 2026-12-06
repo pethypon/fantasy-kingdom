@@ -27,6 +27,7 @@ public static partial class SpecialSkillRuntime
     {
         if (!ValidateForcedDestination(actor, destination, systems, null, out var resolved, out reason)) return false;
         var previous = actor.transform.position;
+        if (IsRealtime(actor)) systems?.TurnGenerator?.Simultaneous?.RecordDisplacement(actor);
         actor.transform.position = resolved;
         systems?.MoveGenerator?.MoveUpdate(systems.MoveGenerator.Cell(previous), systems.MoveGenerator.Cell(resolved));
         systems?.MoveUndoSystem?.Clear();
@@ -41,6 +42,7 @@ public static partial class SpecialSkillRuntime
         if (!ValidateForcedDestination(caster, to, systems, target, out var first, out reason)
             || !ValidateForcedDestination(target, from, systems, caster, out var second, out reason)) return false;
         // Both destinations are validated and committed before entry hazards can kill either actor.
+        if (IsRealtime(target)) systems?.TurnGenerator?.Simultaneous?.RecordDisplacement(target);
         caster.transform.position = first; target.transform.position = second;
         systems?.MoveGenerator?.UnitPointCore(); systems?.MoveUndoSystem?.Clear();
         OnMoved(caster, from, first, systems); OnMoved(target, to, second, systems);
@@ -71,6 +73,8 @@ public static partial class SpecialSkillRuntime
             { iterator.Dispose(); return Reject(out reason, "強制移動先に別の駒があります"); }
         }
         iterator.Dispose();
+        for (int i = 1; i < actors.Count; i++)
+            if (IsRealtime(actors[i])) systems.TurnGenerator?.Simultaneous?.RecordDisplacement(actors[i]);
         for (int i = 0; i < actors.Count; i++) actors[i].transform.position = resolved[i];
         systems.MoveGenerator?.UnitPointCore(); systems.MoveUndoSystem?.Clear();
         for (int i = actors.Count - 1; i >= 0; i--)

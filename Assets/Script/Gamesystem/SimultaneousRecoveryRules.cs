@@ -106,21 +106,38 @@ public sealed class SimultaneousRecoveryRules
     }
     public void Tick(GameSystems game, SimultaneousSettings settings, double delta, Func<Status, bool> isWindingUp)
     {
+        Accrue(game,settings,delta);
+        SettleRecovery(settings,isWindingUp);
+        SettleSouls(game,settings);
+    }
+    /// <summary>Phase 1 accrues quiet time; phase 2 damage may reset it before phase 3 healing.</summary>
+    public void Accrue(GameSystems game, SimultaneousSettings settings, double delta)
+    {
         if (game == null || settings == null || !Finite(delta) || delta < 0) return;
-        if (settings.nonCombatRecovery)
+        if(settings.nonCombatRecovery && !initialized)
         {
-            if (!initialized)
-            {
-                var actors = CombatRegistry.Enumerate();
-                while (actors.MoveNext()) RegisterActor(actors.Current, settings);
-                initialized = true;
-            }
+            var actors=CombatRegistry.Enumerate();
+            while(actors.MoveNext()) RegisterActor(actors.Current,settings);
+            initialized=true;
+        }
+        if(settings.nonCombatRecovery) foreach(var clock in clocks.Values)
+        { clock.hpRemaining-=delta; clock.barrierRemaining-=delta; }
+        if(settings.passiveSouls)
+        {
+            if(!soulClockStarted) { soulClockStarted=true; soulRemaining=settings.passiveSoulIntervalSeconds; }
+            soulRemaining-=delta;
+        }
+    }
+    public void SettleRecovery(SimultaneousSettings settings, Func<Status,bool> isWindingUp)
+    {
+        if(settings==null) return;
+        if(settings.nonCombatRecovery)
+        {
             expired.Clear();
             foreach (var clock in clocks.Values)
             {
                 var actor = clock.owner;
                 if (!Eligible(actor) || actor.ReflectionLifeId != clock.actor) { expired.Add(clock.actor); continue; }
-                clock.hpRemaining -= delta; clock.barrierRemaining -= delta;
                 if (clock.hpRemaining <= 1e-8)
                 {
                     int periods = 1 + (int)Math.Min(int.MaxValue - 1, Math.Floor(Math.Max(0, -clock.hpRemaining) / settings.hpHealIntervalSeconds));
@@ -152,9 +169,10 @@ public sealed class SimultaneousRecoveryRules
             }
             foreach (var id in expired) clocks.Remove(id);
         }
-        if (!settings.passiveSouls) return;
-        if (!soulClockStarted) { soulClockStarted = true; soulRemaining = settings.passiveSoulIntervalSeconds; }
-        soulRemaining -= delta;
+    }
+    public void SettleSouls(GameSystems game, SimultaneousSettings settings)
+    {
+        if (settings==null || !settings.passiveSouls || !soulClockStarted) return;
         if (soulRemaining > 1e-8) return;
         long count = (long)Math.Min(int.MaxValue, 1 + Math.Floor(Math.Max(0, -soulRemaining) / settings.passiveSoulIntervalSeconds));
         soulRemaining += count * settings.passiveSoulIntervalSeconds;

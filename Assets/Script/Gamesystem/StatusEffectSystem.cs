@@ -5,7 +5,7 @@ using UnityEngine;
 /// 状態異常・バフの付与・解除・ターン経過処理を管理する。
 /// MonoBehaviour ではなく static ユーティリティとして実装。
 /// </summary>
-public static class StatusEffectSystem
+public static partial class StatusEffectSystem
 {
     // =====================================================================
     //  状態異常の既定ターン数
@@ -66,13 +66,16 @@ public static class StatusEffectSystem
                 if (effect == StatusEffectType.Stun) return false;
 
                 // 残りターンが長い方を採用
+                if (SpecialSkillRuntime.IsRealtime(target)) ExtendRealtimeEffect(target, e, turns);
                 if (turns > e.remainingTurns)
                     e.remainingTurns = turns;
                 return false;
             }
         }
 
-        target.ActiveEffects.Add(new ActiveEffect(effect, turns));
+        var applied = new ActiveEffect(effect, turns);
+        InitializeRealtimeEffect(target, applied);
+        target.ActiveEffects.Add(applied);
         Debug.Log($"[StatusEffect] {target.team} {target.kind} に {effect} 付与 ({turns}T)");
         return true;
     }
@@ -99,13 +102,16 @@ public static class StatusEffectSystem
             var e = target.ActiveEffects[i];
             if (e.buffType == buff)
             {
+                if (SpecialSkillRuntime.IsRealtime(target)) ExtendRealtimeEffect(target, e, turns);
                 if (turns > e.remainingTurns)
                     e.remainingTurns = turns;
                 return false;
             }
         }
 
-        target.ActiveEffects.Add(new ActiveEffect(buff, turns));
+        var applied = new ActiveEffect(buff, turns);
+        InitializeRealtimeEffect(target, applied);
+        target.ActiveEffects.Add(applied);
         Debug.Log($"[StatusEffect] {target.team} {target.kind} に {buff} 付与 ({turns}T)");
         return true;
     }
@@ -116,14 +122,14 @@ public static class StatusEffectSystem
     public static bool HasDebuff(Status target, StatusEffectType effect)
     {
         for (int i = 0; i < target.ActiveEffects.Count; i++)
-            if (target.ActiveEffects[i].debuffType == effect) return true;
+            if (target.ActiveEffects[i].debuffType == effect && RealtimeEffectActive(target, target.ActiveEffects[i])) return true;
         return false;
     }
 
     public static bool HasBuff(Status target, BuffType buff)
     {
         for (int i = 0; i < target.ActiveEffects.Count; i++)
-            if (target.ActiveEffects[i].buffType == buff) return true;
+            if (target.ActiveEffects[i].buffType == buff && RealtimeEffectActive(target, target.ActiveEffects[i])) return true;
         return false;
     }
 
@@ -132,6 +138,7 @@ public static class StatusEffectSystem
     // =====================================================================
     public static void TickEffects(Status target)
     {
+        if (SpecialSkillRuntime.IsRealtime(target)) return; // v0.6 is advanced by the game clock, never an owner turn.
         if (target.ActiveEffects.Count == 0) return;
 
         // DoT ダメージ（ターン終了時）。死亡してもターン数減算は実行してステート残留を防ぐ
@@ -194,6 +201,7 @@ public static class StatusEffectSystem
         {
             Status s = _tickBuffer[i];
             if (s == null || !s.IsAlive || !s.gameObject.activeInHierarchy || s.team != team || s.type != Type.Unit) continue;
+            if (SpecialSkillRuntime.IsRealtime(s)) continue;
 
             TickEffects(s);
 

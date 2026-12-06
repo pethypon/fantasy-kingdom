@@ -142,7 +142,21 @@ public sealed partial class GameDevelopmentStudioWindow
         bundle.isExpanded = EditorGUILayout.Foldout(bundle.isExpanded,label,true);
         if(!bundle.isExpanded)return;
         EditorGUI.indentLevel++;
-        foreach(var key in new[]{"Wood","Stone","Iron","MagicOre","Wheat","Bread","Water","Citizen"}) Field(bundle.FindPropertyRelative(key));
+        var scaled=bundle.FindPropertyRelative("stockScaled");
+        foreach(var key in new[]{"Wood","Stone","Iron","MagicOre","Wheat","Bread","Water","Citizen"})
+        {
+            var value=bundle.FindPropertyRelative(key);
+            if(value!=null) {Field(value);continue;}
+            var material=scaled?.FindPropertyRelative(key);if(material==null)continue;
+            int whole=(int)(material.longValue/FactionState.ResourceData.Scale);
+            EditorGUI.BeginChangeCheck();
+            int edited=EditorGUILayout.IntField(new GUIContent(Labels.TryGetValue(key,out var translated)?translated:key),whole);
+            if(EditorGUI.EndChangeCheck())
+            {
+                material.longValue=(long)Math.Max(0,edited)*FactionState.ResourceData.Scale;
+                bundle.FindPropertyRelative("scaledInitialized").boolValue=true;
+            }
+        }
         EditorGUI.indentLevel--;
     }
     static void DrawSkill(SerializedProperty p)

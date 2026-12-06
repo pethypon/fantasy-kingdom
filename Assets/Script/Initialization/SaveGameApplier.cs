@@ -56,6 +56,9 @@ public static class SaveGameApplier
             throw new System.ArgumentException("セーブを適用できません: " + validationFailure, nameof(data));
         factionState.Rewards = data.FixedHomelands ? data.Campaign : null;
         turnGen.RestoreMatchId(data.MatchId);
+        turnGen.Context.PreserveLegacySave=data.PreserveLegacySave;
+        turnGen.Context.EstimatedRealtimeClock=data.EstimatedRealtimeClock;
+        turnGen.Context.MigratedFromVersion=data.MigratedFromVersion;
         using var presentationRestore = BoardActorAnimation.SuppressEffects();
 
         Debug.Log($"[SaveGameApplier] ロード適用: Turn{data.Turn} 脅威度{data.ThreatLevel}");
@@ -408,7 +411,10 @@ public static class SaveGameApplier
             else if (buildSystem != null
                      && StableSaveKeys.TryParse<FacilityKind>(ud.FacilityKind, out var facility))
             {
-                spawned = buildSystem.PlaceBuildingForLoad(GridHelper.ToGrid(worldPos), facility, team, ud.AuthoredFacilityId);
+                ConstructionSite.State site=null;
+                if(data.Simultaneous?.construction?.sites!=null) foreach(var candidate in data.Simultaneous.construction.sites)
+                    if(candidate.actorLifeId==ud.ReflectionLifeId && !candidate.upgrade) {site=candidate.Copy();break;}
+                spawned = buildSystem.PlaceBuildingForLoad(GridHelper.ToGrid(worldPos), facility, team, ud.AuthoredFacilityId,site);
             }
 
             if (spawned != null)

@@ -22,4 +22,6 @@ public sealed class PaladinAttackCycle
     public string sourceId, targetId;
     public int stolenAttack, returnedAttack, startOwnerTurn;
     public bool returned;
+    public bool realtimeInitialized;
+    public long benefitAtMs, returnAtMs, expiresAtMs;
 }

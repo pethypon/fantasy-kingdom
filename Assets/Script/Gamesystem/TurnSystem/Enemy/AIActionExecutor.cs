@@ -323,7 +323,7 @@ public class AIActionExecutor
         if (success)
         {
             int cooldown = GetSkillCooldown(skill);
-            unit.SkillCooldown = cooldown;
+            unit.SkillCooldown = cooldown; if(_turnGen.Simultaneous?.RealtimeV06==true) SpecialSkillRuntime.MarkLegacySkillConsumed(unit,cooldown);
             { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[AIActionExecutor] スキルクールダウン設定: {unit.kind} '{skill.Name}' → {cooldown}ターン"); }
         }
 

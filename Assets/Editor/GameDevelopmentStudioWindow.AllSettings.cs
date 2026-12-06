@@ -149,6 +149,12 @@ public sealed partial class GameDevelopmentStudioWindow
         EditorGUILayout.HelpBox("変更は次の新規ゲームから反映されます。ロードは保存時の設定で再開します。Aは従来、B～Eはv0.3試験値です。P2は個別に有効化してください。",MessageType.None);
         using(new EditorGUI.DisabledScope(EditorApplication.isPlaying))
         {
+            EditorGUILayout.HelpBox("v0.6は移行中の試作です。時計・個別待機・建築・経済を試験できます。全機能の受入完了までは既定へ切り替えません。",MessageType.Warning);
+            if(GUILayout.Button("v0.6：完全リアルタイム移行の試作設定"))
+            {
+                Undo.RecordObject(rules,"v0.6試作設定を適用");rules.ApplyV06();
+                EditorUtility.SetDirty(rules);
+            }
             EditorGUILayout.BeginHorizontal();
             ProfileButton(rules,"A：v0.2",0);
             ProfileButton(rules,"B：周期・AP3",1);

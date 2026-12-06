@@ -19,6 +19,20 @@ public sealed partial class SimultaneousRuntime : IDisposable
         public List<Cooldown> attackCooldowns = new List<Cooldown>();
         public SimultaneousRecoveryRules.Snapshot recovery;
         public SimultaneousProductionLedger.Snapshot production;
+        public RealtimeClock.Snapshot clock;
+        public RealtimeDeadlineQueue.Snapshot deadlines;
+        public RealtimeUnitTimingSnapshot unitTimings;
+        public List<RealtimeAbilityDefinitionTiming> abilityDefinitions;
+        public List<ActorTiming> actorTimings = new List<ActorTiming>();
+        public List<AttackReservation> pendingAttacks = new List<AttackReservation>();
+        public List<SkillReservation> pendingSkills = new List<SkillReservation>();
+        public long commandHighWater;
+        public RealtimeCommandJournal.Snapshot commandJournal;
+        public double nextRewardAt = 150;
+        public EconomySystem.RealtimeEconomySnapshot economy;
+        public BuildSystem.RealtimeSnapshot construction;
+        public SubCrystalSystem.RealtimeReturnSnapshot subCrystalReturns;
+        public bool hasEconomy,hasConstruction,hasSubCrystalReturns,hasUnitTimings,hasAbilityDefinitions;
         public bool Valid(int expectedRound)
         {
             if (string.IsNullOrEmpty(settingsJson) || settingsJson.Length > 16384) return false;
@@ -36,7 +50,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
                 foreach(var c in summonAttackLocks) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.summonAttackLockSeconds) return false;
                 ids.Clear();
                 if(attackCooldowns != null && attackCooldowns.Count > 65536) return false;
-                if(attackCooldowns != null) foreach(var c in attackCooldowns) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.normalAttackCycleSeconds) return false;
+                if(attackCooldowns != null) foreach(var c in attackCooldowns) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > (rules.combatVersion>=6?86400:rules.normalAttackCycleSeconds)) return false;
                 if(recovery != null && !recovery.Valid) return false;
                 foreach(var c in resources.fatigueClocks) if(c.remaining > rules.fatigueRecoverySeconds+1e-7) return false;
                 if(recovery != null)
@@ -46,7 +60,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
                         || c.barrierRemaining > Math.Max(rules.barrierQuietSeconds,rules.barrierHealIntervalSeconds)+1e-7) return false;
                 }
                 if(production != null && !production.Valid || rules.fractionalProduction && production == null) return false;
-                return true;
+                return rules.combatVersion<6 || ValidRealtime(this);
             }
             finally { UnityEngine.Object.DestroyImmediate(rules); }
         }
@@ -69,6 +83,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
     GameObject rewardPanel;
     Snapshot restored;
     public SimultaneousSettings Settings { get; }
+    public EconomySystem Economy => turn?.Systems?.EconomySystem;
     public bool Enabled => Settings != null && Settings.enabled;
     public bool IsCommitting => depth > 0;
     public bool Started => initialized;
@@ -76,7 +91,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
     public bool RewardPaused => rewardPaused;
     public bool Paused => boundary || rewardPaused || turn.IsGameOver || Time.timeScale <= 0
         || GameMenuUI.Instance != null && GameMenuUI.Instance.IsOpen;
-    public bool CanSave => !boundary && !rewardPaused && depth == 0 && third == null && attacks.Count == 0;
+    public bool CanSave => !boundary && !rewardPaused && depth == 0 && third == null && (RealtimeV06 || attacks.Count == 0);
     public double Elapsed { get; private set; }
     public double RoundRemaining => Math.Max(0, Settings.roundSeconds-roundElapsed);
     public long BoardRevision { get; private set; }
@@ -110,6 +125,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
     public void Start()
     {
         if (!Enabled || initialized) return;
+        if(RealtimeV06) { StartRealtime(); return; }
         if (restored == null)
         {
             turn.Context.Turn = 1;
@@ -129,15 +145,19 @@ public sealed partial class SimultaneousRuntime : IDisposable
         if (Paused || !initialized) { reason="一時停止中です"; return false; }
         if (actor == null) return true; // Construction/recruitment are faction transactions, not unit actions.
         if (!actor.IsAlive) { reason="この駒は行動できません"; return false; }
-        if(IsWindingUp(actor) && !resolvingAttack) { reason="攻撃の予備動作中です"; return false; }
+        if(RealtimeV06 && realtimeClock.Backlog>0 && depth==0) { reason="処理を反映中です"; return false; }
+        if(IsWindingUp(actor) && !resolvingAttack && !resolvingSkill) { reason="攻撃の予備動作中です"; return false; }
         if (depth > 0 && committingActor == actor) return true;
-        if (ready.TryGetValue(actor.ReflectionLifeId,out double until) && until > Elapsed)
+        if (ready.TryGetValue(actor.ReflectionLifeId,out double until) && until > Elapsed+1e-8)
         { reason=$"行動待機　{until-Elapsed:0.0}秒"; return false; }
         return true;
     }
     public bool TryCommit(Status actor, Func<bool> action, out string reason)
     {
         if (action == null) throw new ArgumentNullException(nameof(action));
+        if(RealtimeV06 && depth==0) return TryCommitCommand(new RealtimeCommandIntent {
+            commandId=++nextCommandId,owner=actor!=null?actor.team:Team.None,actorLifeId=actor!=null?actor.ReflectionLifeId:null,
+            kind=RealtimeCommandKind.Action,issuedAtMilliseconds=realtimeClock.Now,expectedRevision=BoardRevision},action,out reason);
         if (!CanAct(actor,out reason)) return false;
         if (depth > 0) return action();
         bool success=false; depth++; committingActor=actor;
@@ -145,18 +165,26 @@ public sealed partial class SimultaneousRuntime : IDisposable
         finally { depth--; committingActor=null; if(success) RecordAction(actor); }
     }
     public void RegisterSummonedActor(Status actor)
-    { if(actor != null) { summonAttackReady[actor.ReflectionLifeId]=Elapsed+Settings.summonAttackLockSeconds; Recovery.RegisterActor(actor,Settings); } }
+    { if(actor != null) { summonAttackReady[actor.ReflectionLifeId]=Elapsed+Settings.summonAttackLockSeconds; Recovery.RegisterActor(actor,Settings);
+        if(RealtimeV06) SpecialSkillRuntime.TrackRealtimeActor(actor); } }
     public bool IsSummonAttackLocked(Status actor)
         => actor != null && summonAttackReady.TryGetValue(actor.ReflectionLifeId,out var at) && at > Elapsed;
     public void RecordAction(Status actor)
     {
         if(!Enabled || depth > 0) return;
-        if(actor != null) ready[actor.ReflectionLifeId]=Elapsed+Settings.unitActionIntervalSeconds;
+        if(actor != null) ready[actor.ReflectionLifeId]=DeadlineAfter(Settings.unitActionIntervalSeconds);
         BoardRevision++; ActionRevision++; SuccessfulActions++;
+        if(RealtimeV06) turn.Systems.BuildSystem?.NotifyRealtimeBoardChanged();
+    }
+    public void MarkBoardChanged()
+    {
+        BoardRevision++;ActionRevision++;
+        if(RealtimeV06) {turn.Systems.BuildSystem?.NotifyRealtimeBoardChanged();SpecialSkillRuntime.InvalidateRealtimeSchedule();}
     }
     public void Tick(double delta, Action playerInput)
     {
         if(!Enabled || disposed || !initialized) return;
+        if(RealtimeV06) { TickRealtime(delta,playerInput); return; }
         if(turn.IsGameOver) { CancelAllAttacks("終局"); StopAI(); return; }
         if(Paused) return;
         long began=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -327,6 +355,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
         foreach(var pair in ready) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.cooldowns.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
         foreach(var pair in summonAttackReady) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.summonAttackLocks.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
         foreach(var pair in attackReady) if(alive.Contains(pair.Key) && pair.Value > Elapsed) snapshot.attackCooldowns.Add(new Cooldown {actor=pair.Key,remaining=pair.Value-Elapsed});
+        if(RealtimeV06) CaptureRealtime(snapshot,alive);
         return snapshot;
     }
     public void Dispose()

@@ -18,6 +18,7 @@ public partial class AICommander
     double simultaneousNextDecision, simultaneousNextTactical, simultaneousNextStrategy, simultaneousNextEconomy;
     double simultaneousObservedAt, simultaneousLastSuccess = double.NegativeInfinity, simultaneousDecisionCpu;
     bool simultaneousEconomyDue;
+    double simultaneousNextHistoryMaintenance;
     readonly List<AIAction> simultaneousActions = new List<AIAction>(64);
     readonly List<AIAction> simultaneousTop = new List<AIAction>(8);
     readonly Dictionary<AIAction,float> simultaneousLookahead = new Dictionary<AIAction,float>();
@@ -40,8 +41,9 @@ public partial class AICommander
         long began = Stopwatch.GetTimestamp();
         try
         {
-            // One owner boundary per common round, rather than restarting ExecuteTurn every frame.
-            if (simultaneousRound != _turnGen.Context.Turn)
+            // v0.6 owns one persistent planner for the battle, independent of Context.Turn.
+            bool realtime=mode.Settings.combatVersion>=6;
+            if (simultaneousRound<0 || !realtime && simultaneousRound != _turnGen.Context.Turn)
             {
                 StopSimultaneous(); simultaneousRound = _turnGen.Context.Turn;
                 simultaneousRoundSetup = BeginSimultaneousRoundSteps(now);
@@ -54,6 +56,11 @@ public partial class AICommander
                 if (!setupRunning)
                 { (simultaneousRoundSetup as IDisposable)?.Dispose(); simultaneousRoundSetup = null; simultaneousRoundReady = true; }
                 return;
+            }
+            if(realtime && now>=simultaneousNextHistoryMaintenance)
+            {
+                simultaneousNextHistoryMaintenance=now+5;
+                CleanupDeadUnitHistory();
             }
             if (simultaneousPending != null || now < simultaneousNextDecision) return;
             // Scoring holds observed actor references across yields. A committed board
@@ -160,7 +167,8 @@ public partial class AICommander
         var mode = _turnGen.Simultaneous;
         _board.Refresh(); boardReadyAfterAction = false;
         yield return null;
-        _board.RemainingPlannedActionSlots = Math.Max(1,(int)(mode.Settings.roundSeconds / mode.Settings.aiActionIntervalSeconds));
+        _board.RemainingPlannedActionSlots = Math.Max(1,(int)((mode.Settings.combatVersion>=6
+            ? SimBoardState.SimultaneousHorizonSeconds : mode.Settings.roundSeconds) / mode.Settings.aiActionIntervalSeconds));
         if (_board.EnemyAP <= 0 && !AIActionGenerator.HasFreeBattleAction(_board)) yield break;
         using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionGovernor)) _governor.Evaluate(_board);
         yield return null;
@@ -205,6 +213,8 @@ public partial class AICommander
             var action = simultaneousActions[i];
             if ((!simultaneousEconomyDue && Economic(action)) || action.Unit != null && !mode.CanAct(action.Unit,out _)
                 || action.ActionType == AIActionType.Attack && action.Unit != null && mode.AttackCooldownRemaining(action.Unit)>1e-8
+                || action.Unit!=null && IsRealtimeMove(action) && mode.MoveCooldownRemaining(action.Unit)>1e-8
+                || action.Unit!=null && action.ActionType==AIActionType.Attack && mode.PostMoveAttackDelayRemaining(action.Unit)>1e-8
                 || action.APCost > _board.EnemyAP) simultaneousActions.RemoveAt(i);
         }
         yield return null;
@@ -255,13 +265,15 @@ public partial class AICommander
 
     static bool Economic(AIAction action) => action.ActionType == AIActionType.Build || action.ActionType == AIActionType.Upgrade
         || action.ActionType == AIActionType.Summon || action.ActionType == AIActionType.SubCrystal;
+    static bool IsRealtimeMove(AIAction action)=>action.ActionType==AIActionType.Move || action.ActionType==AIActionType.Retreat
+        || action.ActionType==AIActionType.Support || action.ActionType==AIActionType.Surround || action.ActionType==AIActionType.DefenseRepos;
 
     /// <summary>Called only by the common driver after both factions prepared their commands.</summary>
     public bool CommitSimultaneous(double now)
     {
         var mode = _turnGen?.Simultaneous;
         if (mode?.Enabled != true || mode.Paused || _turnGen.IsGameOver || simultaneousPending == null) return false;
-        if (simultaneousRound != _turnGen.Context.Turn) { simultaneousPending=null; return false; }
+        if (mode.Settings.combatVersion<6 && simultaneousRound != _turnGen.Context.Turn) { simultaneousPending=null; return false; }
         if (now - simultaneousObservedAt < mode.Settings.aiReactionDelaySeconds
             || now - simultaneousLastSuccess < mode.Settings.aiActionIntervalSeconds) return false;
         var action = simultaneousPending; simultaneousPending = null;
@@ -293,7 +305,7 @@ public partial class AICommander
             }
             if(action.Unit != null)
             {
-                _actedUnits.Add(action.Unit);
+                if(mode.Settings.combatVersion<6) _actedUnits.Add(action.Unit);
                 if(action.ActionType == AIActionType.Move || action.ActionType == AIActionType.Retreat
                     || action.ActionType == AIActionType.Support || action.ActionType == AIActionType.Surround || action.ActionType == AIActionType.DefenseRepos)
                     AIRuntimeMaintenance.RecordPosition(_unitPositionHistory,action.Unit,AIBoardState.ToCell(action.TargetPos));

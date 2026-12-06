@@ -193,6 +193,10 @@ public sealed class StrategicEconomyForecast
     EconomyForecastResult Run(AIBoardState board, AIAction candidate, bool capture, int investmentTurns = 0,
         UnitData pendingRecruit = null, int recruitWaitTurns = 0, RecruitmentSchedule schedule = null)
     {
+        // Current-roster forecasts use actual per-source seconds/recipe phases. Hypothetical purchases are separately
+        // estimated below until their completion intents are part of the same projected event stream.
+        if(candidate==null && pendingRecruit==null && schedule==null && board.OwnSimultaneousRuntime?.Settings.combatVersion>=6)
+            return RunRealtime(board,capture,investmentTurns>0?investmentTurns:ForecastTurns);
         Read(board.EnemyResources, stock);
         Array.Clear(produced, 0, ResourceCount); Array.Clear(demanded, 0, ResourceCount); Array.Clear(temporaryIncome, 0, ResourceCount); Array.Clear(probableProduction, 0, ResourceCount);
         var snapshot = capture ? new Snapshot() : null;
@@ -392,6 +396,47 @@ public sealed class StrategicEconomyForecast
             }
             snapshot.NaturalCitizenGrowthPerTurn = naturalCitizenGrowth / turns;
             snapshot.Result = result; baseline = snapshot;
+        }
+        return result;
+    }
+
+    EconomyForecastResult RunRealtime(AIBoardState board,bool capture,int periods)
+    {
+        var future=board.OwnSimultaneousRuntime?.Economy?.ForecastRealtime(board.ActorTeam,periods*30d);
+        if(future==null)return new EconomyForecastResult(EconomicState.Warning,0,0,board.EnemyResources?.Bread??0,false,false,false);
+        float net=(float)((RealtimeEconomyForecast.Amount(future.Produced,ResourceKind.Bread)-RealtimeEconomyForecast.Amount(future.Required,ResourceKind.Bread))/periods);
+        float coverage=net<0?(float)(RealtimeEconomyForecast.Amount(future.Initial,ResourceKind.Bread)/Math.Max(AIEconomySettings.Active.Epsilon,-net)):float.PositiveInfinity;
+        bool bread=(future.MandatoryFailureMask&(1<<BreadIndex))!=0,upkeep=future.MandatoryFailureMask!=0,stopped=future.InputFailureMask!=0;
+        if(bread)coverage=Mathf.Min(coverage,(float)(future.FirstMandatoryShortageSeconds/30d));
+        bool warning=coverage<ReserveTurns+Mathf.Clamp(AIEconomySettings.Active.breadCoverageMarginTurns,0,8);
+        for(int i=0;i<CitizenIndex;i++)warning|=RealtimeEconomyForecast.Amount(future.Required,(ResourceKind)i)>RealtimeEconomyForecast.Amount(future.Produced,(ResourceKind)i)+AIEconomySettings.Active.Epsilon;
+        var state=future.FirstPeriodMandatoryMask!=0 || future.FirstPeriodInputMask!=0?EconomicState.Collapse
+            :upkeep || stopped?EconomicState.Crisis:warning?EconomicState.Warning:EconomicState.Healthy;
+        var result=new EconomyForecastResult(state,net,coverage,(float)future.MinimumBread,bread,upkeep,stopped,future.MandatoryFailureMask,
+            future.InputFailureMask,future.FirstPeriodMandatoryMask,future.FirstPeriodInputMask,future.ExpectedUnitHPDamage,future.ExpectedUnitDeaths);
+        if(capture)
+        {
+            var snapshot=new Snapshot();
+            for(int i=0;i<CitizenIndex;i++)
+            {
+                var resource=(ResourceKind)i;
+                snapshot.Initial[i]=(float)RealtimeEconomyForecast.Amount(future.Initial,resource);
+                snapshot.Projected[i]=(float)RealtimeEconomyForecast.Amount(future.Projected,resource);
+                snapshot.Production[i]=(float)(RealtimeEconomyForecast.Amount(future.Produced,resource)/periods);
+                snapshot.Mandatory[i]=(float)(RealtimeEconomyForecast.Amount(future.Required,resource)/periods);
+                snapshot.TemporaryIncome[i]=(float)RealtimeEconomyForecast.Amount(future.OpeningIncome,resource);
+                snapshot.PermanentProduction[i]=snapshot.Production[i]-snapshot.TemporaryIncome[i]/periods;
+                snapshot.PotentialProduction[i]=snapshot.PermanentProduction[i];
+                foreach(var recipe in recipes)
+                {
+                    if(AIBasicResourceEconomy.NetOutput(recipe,i)>AIEconomySettings.Active.Epsilon)snapshot.ProducerCounts[i]++;
+                    if(AIBasicResourceEconomy.ExpectedNetOutput(recipe,i)>AIEconomySettings.Active.Epsilon)snapshot.PotentialSourceCounts[i]++;
+                }
+            }
+            snapshot.Initial[CitizenIndex]=future.InitialCitizens;snapshot.Projected[CitizenIndex]=future.ProjectedCitizens;
+            snapshot.NaturalCitizenGrowthPerTurn=Math.Max(0,future.ProjectedCitizens-future.InitialCitizens)/(float)periods;
+            snapshot.Production[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;snapshot.PermanentProduction[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;
+            snapshot.PotentialProduction[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;snapshot.Result=result;baseline=snapshot;
         }
         return result;
     }
@@ -760,9 +805,10 @@ public sealed class StrategicEconomyForecast
     { Wood = unit.costWood, Stone = unit.costStone, Iron = unit.costIron, MagicOre = unit.costMagic, Bread = unit.costBread, Water = unit.costWater, Citizen = unit.costCitizen };
     static void Read(FactionState.ResourceData resources, double[] values)
     {
-        values[0] = Math.Max(0, resources.Wood); values[1] = Math.Max(0, resources.Stone);
-        values[2] = Math.Max(0, resources.Iron); values[3] = Math.Max(0, resources.MagicOre);
-        values[4] = Math.Max(0, resources.Wheat); values[5] = Math.Max(0, resources.Bread);
-        values[6] = Math.Max(0, resources.Water); values[7] = Math.Max(0, resources.Citizen);
+        var scaled=resources.CaptureScaled();
+        values[0]=scaled.Wood/(double)FactionState.ResourceData.Scale;values[1]=scaled.Stone/(double)FactionState.ResourceData.Scale;
+        values[2]=scaled.Iron/(double)FactionState.ResourceData.Scale;values[3]=scaled.MagicOre/(double)FactionState.ResourceData.Scale;
+        values[4]=scaled.Wheat/(double)FactionState.ResourceData.Scale;values[5]=scaled.Bread/(double)FactionState.ResourceData.Scale;
+        values[6]=scaled.Water/(double)FactionState.ResourceData.Scale;values[7]=Math.Max(0,resources.Citizen);
     }
 }

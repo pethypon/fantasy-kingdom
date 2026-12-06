@@ -7,12 +7,14 @@ public static partial class SaveSystem
 {
     const string SaveDir = "saves", ProfileFile = "profile.json";
     const int MaxSlots = 3;
-    public const int CurrentSaveVersion = 16, CurrentProfileVersion = 2;
+    public const int CurrentSaveVersion = 17, CurrentProfileVersion = 2;
     public const string PlayerTurnCheckpoint = "player_turn";
     public const int MaximumSaveBytes = 64 * 1024 * 1024, MaximumProfileBytes = 16 * 1024 * 1024;
     static string testStorageRoot = null;
     static string GetSaveDir() => Path.Combine(testStorageRoot ?? Application.persistentDataPath, SaveDir);
-    static string GetSlotPath(int slot) => Path.Combine(GetSaveDir(), $"save_{slot}.json");
+    static string GetMigratedSlotPath(int slot) => Path.Combine(GetSaveDir(), $"save_{slot}_realtime.json");
+    static string GetSlotPath(int slot) => AtomicSaveStorage.HasAny(GetMigratedSlotPath(slot))
+        ? GetMigratedSlotPath(slot) : Path.Combine(GetSaveDir(), $"save_{slot}.json");
     static string GetProfilePath() => Path.Combine(GetSaveDir(), ProfileFile);
     static bool ValidSlot(int slot) => slot >= 0 && slot < MaxSlots;
 
@@ -53,12 +55,12 @@ public static partial class SaveSystem
         if (data == null || data.Version > CurrentSaveVersion || data.SchemaVersion > CurrentSaveVersion)
         { reason = "新しい形式または不正なセーブデータを上書きできません。"; return false; }
         if (!ValidateGameData(data, out reason)) return false;
-        var copy = JsonUtility.FromJson<GameSaveData>(JsonUtility.ToJson(data));
+        var copy = ParseGame(JsonUtility.ToJson(data));
         copy.Version = copy.SchemaVersion = CurrentSaveVersion;
         copy.GameVersion = copy.LastSavedVersion = FKBuildInfo.Current.GameVersion;
         if (string.IsNullOrEmpty(copy.CreatedVersion)) copy.CreatedVersion = copy.GameVersion;
         copy.SaveDate = DateTime.Now.ToString("yyyy/MM/dd HH:mm");
-        bool saved = AtomicSaveStorage.TryWrite(GetSlotPath(slot), JsonUtility.ToJson(copy, true), MaximumSaveBytes,
+        bool saved = AtomicSaveStorage.TryWrite(copy.PreserveLegacySave?GetMigratedSlotPath(slot):GetSlotPath(slot), JsonUtility.ToJson(copy, true), MaximumSaveBytes,
             ValidateGameJson, out reason);
         if (saved) AIPerformanceCounters.MarkFileWrite(); return saved;
     }
@@ -82,7 +84,10 @@ public static partial class SaveSystem
     {
         if (!HasSaveData(slot)) return "--- 空き ---";
         if (!TryLoadGame(slot, out var data, out string reason)) return "--- 読込不可 --- " + reason;
-        return $"Turn {data.Turn}  脅威度{data.ThreatLevel}  {data.SaveDate}" + (string.IsNullOrEmpty(reason) ? "" : "（復旧）");
+        string clock=data.Simultaneous?.clock!=null
+            ? TimeSpan.FromMilliseconds(data.Simultaneous.clock.nowMilliseconds).ToString(@"mm\:ss") : $"Turn {data.Turn}";
+        return $"{clock}  脅威度{data.ThreatLevel}  {data.SaveDate}" + (data.EstimatedRealtimeClock?"（移行時刻は推定）":"")
+            + (string.IsNullOrEmpty(reason) ? "" : "（復旧）");
     }
     static AtomicSaveStorage.Validation ValidateGameJson(string json, out string reason)
     {
@@ -118,9 +123,18 @@ public static partial class SaveSystem
         if (data != null && (!data.HasPlayerTerritoryIntelSnapshot || !HasJsonField(json, "PlayerTerritoryIntel"))) data.PlayerTerritoryIntel = null;
         if (data != null && (!data.HasPlayerObservedMemorySnapshot || !HasJsonField(json, "PlayerObservedMemory"))) data.PlayerObservedMemory = null;
         if (data != null && (!data.HasPlayerPreservationSnapshot || !HasJsonField(json, "PlayerPreservation"))) data.PlayerPreservation = null;
+        if(data?.Simultaneous!=null)
+        {
+            // Unity may instantiate a serializable class for a JSON null. Optional migration payloads stay absent.
+            if(!data.Simultaneous.hasEconomy || !HasJsonField(json,"economy",true))data.Simultaneous.economy=null;
+            if(!data.Simultaneous.hasUnitTimings || !HasJsonField(json,"unitTimings",true))data.Simultaneous.unitTimings=null;
+            if(!data.Simultaneous.hasConstruction || !HasJsonField(json,"construction",true))data.Simultaneous.construction=null;
+            if(!data.Simultaneous.hasSubCrystalReturns || !HasJsonField(json,"subCrystalReturns",true))data.Simultaneous.subCrystalReturns=null;
+            if(!data.Simultaneous.hasAbilityDefinitions || !HasJsonField(json,"abilityDefinitions",true))data.Simultaneous.abilityDefinitions=null;
+        }
         return data;
     }
-    static bool HasJsonField(string json, string field)
+    static bool HasJsonField(string json, string field,bool requireValue=false)
     {
         for (int i = 0; i < json.Length; i++)
         {
@@ -134,7 +148,12 @@ public static partial class SaveSystem
             int end = i, next = i + 1;
             while (next < json.Length && char.IsWhiteSpace(json[next])) next++;
             if (!escaped && end - start == field.Length && next < json.Length && json[next] == ':'
-                && string.CompareOrdinal(json, start, field, 0, field.Length) == 0) return true;
+                && string.CompareOrdinal(json, start, field, 0, field.Length) == 0)
+            {
+                if(!requireValue)return true;
+                int value=next+1;while(value<json.Length && char.IsWhiteSpace(json[value]))value++;
+                return value<json.Length && (value+4>json.Length || string.CompareOrdinal(json,value,"null",0,4)!=0);
+            }
         }
         return false;
     }

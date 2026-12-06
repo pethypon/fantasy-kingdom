@@ -23,6 +23,14 @@ public class UnitData : ScriptableObject
     [Tooltip("攻撃名ではなく属性で地形相性を判定します。未指定は属性なし。")]
     public CombatAttackTags attackTags;
 
+    [Header("リアルタイムの行動時間（秒）")]
+    [Tooltip("無効時はv0.6の兵種別時間表を使用。独立した駒では有効にして全項目を設定してください。")]
+    public bool useAuthoredRealtimeTiming;
+    [Min(.4f), InspectorName("移動の再使用間隔")] public float moveCooldownSeconds = 1f;
+    [Min(0), InspectorName("移動後の攻撃準備")] public float postMoveAttackDelaySeconds = .4f;
+    [Min(.4f), InspectorName("通常攻撃の開始間隔")] public float attackCooldownSeconds = 1.2f;
+    [Min(0), InspectorName("通常攻撃の予備動作")] public float attackWindupSeconds = .6f;
+
     public string DisplayName => !string.IsNullOrWhiteSpace(displayName) ? displayName : KindNameJP.Get(kind);
     public bool AvailableFor(Team team) => kind != Kind.Engineer && (team == Team.Player ? availableToPlayer
         : team == Team.Enemy ? availableToEnemy : team == defaultTeam);

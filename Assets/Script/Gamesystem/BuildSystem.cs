@@ -223,6 +223,12 @@ public partial class BuildSystem : MonoBehaviour
             return true;
         }
 
+        if(RealtimeConstructionEnabled)
+        {
+            if(!TryStartRealtimeConstruction(cursor.LastPosition,SelectedFacility,Team.Player))return false;
+            NotifyMLObservation(cursor.LastPosition);CancelBuildMode();return true;
+        }
+
         bool isSubCrystal = FacilityData.IsSubCrystal(SelectedFacility);
         GameObject placedBuilding;
 
@@ -285,7 +291,8 @@ public partial class BuildSystem : MonoBehaviour
     /// 建築物を指定位置に生成する。プレイヤー・AI共通のコアロジック。
     /// SetPos から正しい Y 座標を取得して配置する。
     /// </summary>
-    private GameObject InstantiateBuilding(Vector3Int pos, FacilityKind facility, Team team, FacilityDefinitionData definition = null)
+    private GameObject InstantiateBuilding(Vector3Int pos, FacilityKind facility, Team team, FacilityDefinitionData definition = null,
+        ConstructionSite.State construction = null)
     {
         if (!FacilityData.Table.TryGetValue(facility, out var info)) return null;
         if (definition != null) info = definition.GetInfo();
@@ -333,6 +340,7 @@ public partial class BuildSystem : MonoBehaviour
         {
             status.AuthoredFacility = definition;
             status.authoredFacilityId = definition != null ? definition.definitionId : null;
+            if(construction!=null)InitializeConstructionSite(status,construction);
             StatusBalanceRefresh.RecordDefinitionBaseline(status);
             BoardActorPresentation.Apply(status, building);
         }
@@ -349,7 +357,7 @@ public partial class BuildSystem : MonoBehaviour
         buildingPositions.Add(GridHelper.ToGrid(worldPos));
 
         // 壁の場合は UnitPointData に追加（全駒通過不可）
-        if (FacilityData.IsWall(facility))
+        if (FacilityData.IsWall(facility) && construction==null)
         {
             moveGenerator.AddOccupied(GridHelper.ToUnitPoint(pos));
         }
@@ -400,6 +408,7 @@ public partial class BuildSystem : MonoBehaviour
     // ==================================================================
     public bool TryUpgrade(Status target)
     {
+        if(RealtimeConstructionEnabled)return TryStartRealtimeUpgrade(target);
         if (target == null) return false;
         if (target.type != Type.Building && target.type != Type.Wall) return false;
 
@@ -459,7 +468,7 @@ public partial class BuildSystem : MonoBehaviour
     /// AP/資源/サブクリスタル数を消費しない（資源状態はセーブデータから別途復元される）。
     /// サブクリスタルの場合は領地拡張も再実行する。
     /// </summary>
-    public Status PlaceBuildingForLoad(Vector3Int pos, FacilityKind facility, Team team, string definitionId = null)
+    public Status PlaceBuildingForLoad(Vector3Int pos, FacilityKind facility, Team team, string definitionId = null, ConstructionSite.State construction = null)
     {
         var definition = FacilityAuthoringCatalog.Loaded?.Find(definitionId);
         if (!string.IsNullOrEmpty(definitionId) && definition == null)
@@ -467,10 +476,10 @@ public partial class BuildSystem : MonoBehaviour
             Debug.LogWarning("[建物設定] 保存した建物 ID が見つかりません。互換建物で復元します: " + definitionId);
         }
         if (definition != null) facility = definition.behaviourKind;
-        var building = InstantiateBuilding(pos, facility, team, definition);
+        var building = InstantiateBuilding(pos, facility, team, definition, construction);
         if (building == null) return null;
 
-        if (FacilityData.IsSubCrystal(facility) && subCrystalSystem != null)
+        if (construction==null && FacilityData.IsSubCrystal(facility) && subCrystalSystem != null)
             subCrystalSystem.ExpandTerritory(building, team);
 
         var status = building.GetComponent<Status>();
@@ -485,6 +494,7 @@ public partial class BuildSystem : MonoBehaviour
     /// <summary>AI用: 指定位置に建築物を設置する（カーソル・UI不要）</summary>
     public bool AIPlaceBuilding(Vector3Int pos, FacilityKind facility, Team team)
     {
+        if(RealtimeConstructionEnabled)return TryStartRealtimeConstruction(pos,facility,team);
         if (!FacilityData.Table.TryGetValue(facility, out var info))
         {
             Debug.LogWarning($"[BuildSystem] AIPlaceBuilding失敗: {facility} FacilityDataに未登録");

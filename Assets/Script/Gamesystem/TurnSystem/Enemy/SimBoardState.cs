@@ -178,7 +178,8 @@ public partial class SimBoardState
             state.RecruitmentDefinitions = new Dictionary<Kind, SimRecruitmentDefinition>(unitSet.UnitDataMap.Count);
             foreach (var pair in unitSet.UnitDataMap)
                 if (pair.Value != null && pair.Value.IsValidForAuthoring)
-                    state.RecruitmentDefinitions[pair.Key] = new SimRecruitmentDefinition(pair.Value);
+                    state.RecruitmentDefinitions[pair.Key] = new SimRecruitmentDefinition(pair.Value,
+                        runtime?.Settings.combatVersion>=6 ? runtime.UnitTiming(pair.Value) : (RealtimeUnitTiming?)null);
             // Captured once and shared by clones; enum order keeps equivalent snapshots deterministic.
             var recruitmentKinds = new List<Kind>();
             foreach (var kind in UnitRoster.SummonableKinds)
@@ -285,6 +286,7 @@ public partial class SimBoardState
             Team = simulationTeam,
             Kind = s.kind,
             ActionProfile = BoardActionProfile.For(s),
+            Timing = RealtimeUnitTimings.Resolve(s),
             Facility = s.facilityKind,
             Type = s.type,
             HP = s.HP,
@@ -315,7 +317,7 @@ public partial class SimBoardState
             ShieldTurns = s.kind == Kind.Crystal ? 0 : s.ShieldTurns,
             ShieldActivated = s.kind != Kind.Crystal && s.ShieldActivated,
             LifeIdentity = s.ReflectionLifeId,
-            CrystalCounter = s.kind == Kind.Crystal ? s.CrystalCounter?.Copy(swapCounterTeams) : null,
+            CrystalCounter = s.kind == Kind.Crystal ? s.CrystalCounter?.Copy(swapCounterTeams,simulationTeam==Team.Enemy) : null,
             Passive = s.passiveskill,
             AssassinPassive = SpecialSkillRuntime.HasAssassinPassive(s),
             IceBindTurns = s.Special?.iceBindTurns ?? 0, DeathCurseTurns = s.Special?.deathCurseTurns ?? 0,
@@ -547,6 +549,7 @@ public partial class SimBoardState
             Passive = authored ? definition.Passive : PassiveSkill.None,
             AssassinPassive = authored && definition.AssassinPassive,
             ActionProfile = authored ? definition.ActionProfile : null,
+            Timing = authored ? definition.Timing : RealtimeUnitTimings.Defaults(kind),
         };
     }
 

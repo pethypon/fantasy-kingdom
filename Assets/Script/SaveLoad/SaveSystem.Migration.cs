@@ -25,7 +25,7 @@ public static partial class SaveSystem
     {
         Migrate_V0_to_V1, Migrate_V1_to_V2, Migrate_V2_to_V3, Migrate_V3_to_V4,
         Migrate_V4_to_V5, Migrate_V5_to_V6, Migrate_V6_to_V7, Migrate_V7_to_V8, Migrate_V8_to_V9, Migrate_V9_to_V10,
-        Migrate_V10_to_V11, Migrate_V11_to_V12, Migrate_V12_to_V13, Migrate_V13_to_V14, Migrate_V14_to_V15, Migrate_V15_to_V16
+        Migrate_V10_to_V11, Migrate_V11_to_V12, Migrate_V12_to_V13, Migrate_V13_to_V14, Migrate_V14_to_V15, Migrate_V15_to_V16, Migrate_V16_to_V17
     };
     public static bool ValidateMigrationChain(out string reason)
     {
@@ -60,6 +60,59 @@ public static partial class SaveSystem
             data.Simultaneous.recovery=null;
             data.Simultaneous.production=null;
         }
+    }
+    static void Migrate_V16_to_V17(GameSaveData data)
+    {
+        data.PreserveLegacySave=true;
+        data.MigratedFromVersion=16;
+        bool hasClock=data.HasSimultaneousMode && data.Simultaneous!=null;
+        var previous=hasClock?data.Simultaneous:new SimultaneousRuntime.Snapshot();
+        double elapsed=hasClock?previous.elapsed:Math.Max(0,(long)data.Turn-1)*30d;
+        data.EstimatedRealtimeClock=!hasClock;
+        // This inferred clock is migration metadata only. It never drives a legacy owner boundary.
+        var rules=ScriptableObject.CreateInstance<SimultaneousSettings>();
+        try
+        {
+            rules.ApplyV06();
+            previous.settingsJson=JsonUtility.ToJson(rules);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(rules); }
+        previous.elapsed=elapsed;previous.roundElapsed=0;previous.backlog=0;
+        previous.round=Math.Max(1,data.Turn);data.Turn=previous.round;
+        previous.resources=previous.resources??new SimultaneousResourceRules.Snapshot();
+        previous.clock=new RealtimeClock.Snapshot {nowMilliseconds=RealtimeClock.Milliseconds(elapsed)};
+        previous.deadlines=new RealtimeDeadlineQueue.Snapshot();
+        previous.pendingAttacks=new List<SimultaneousRuntime.AttackReservation>();
+        previous.pendingSkills=new List<SimultaneousRuntime.SkillReservation>();
+        previous.actorTimings=new List<SimultaneousRuntime.ActorTiming>();
+        previous.attackCooldowns=previous.attackCooldowns??new List<SimultaneousRuntime.Cooldown>();
+        previous.cooldowns=previous.cooldowns??new List<SimultaneousRuntime.Cooldown>();
+        previous.summonAttackLocks=previous.summonAttackLocks??new List<SimultaneousRuntime.Cooldown>();
+        foreach(var timer in previous.summonAttackLocks) if(timer!=null) timer.remaining=Math.Min(3,timer.remaining);
+        previous.nextRewardAt=(Math.Floor(elapsed/150)+1)*150;
+        previous.commandHighWater=0;previous.production=null;previous.economy=null;
+        previous.commandJournal=new RealtimeCommandJournal.Snapshot();
+        previous.construction=null;previous.subCrystalReturns=null;previous.abilityDefinitions=null;
+        previous.hasEconomy=previous.hasConstruction=previous.hasSubCrystalReturns=previous.hasUnitTimings=previous.hasAbilityDefinitions=false;
+        data.HasSimultaneousMode=true;data.Simultaneous=previous;
+        data.SummonTurn=new SummonTurnRules.Snapshot();
+        if(data.Campaign!=null)
+        {
+            data.Campaign.realtime=true;
+            MigrateRewardAccount(data.Campaign.player,data.Turn,elapsed);
+            MigrateRewardAccount(data.Campaign.enemy,data.Turn,elapsed);
+        }
+        if(data.Dungeons!=null) foreach(var dungeon in data.Dungeons)
+            if(dungeon!=null) dungeon.Realtime=RealtimeDungeonCycle.MigrateLegacy(dungeon.SharedRemainingTurns,elapsed);
+    }
+    static void MigrateRewardAccount(CampaignRewardAccount account,int oldRound,double elapsed)
+    {
+        if(account==null) return;
+        account.attackExpiresAt=elapsed+Math.Max(0,(long)account.attackUntil-oldRound)*30d;
+        account.healExpiresAt=elapsed+Math.Max(0,(long)account.healUntil-oldRound)*30d;
+        // Do not replay a partly acknowledged old offer as a fresh real-time reward.
+        account.pending=Array.Empty<CampaignRewardKind>();
+        account.lastOfferSequence=(int)Math.Max(0,Math.Floor(elapsed/150));
     }
 
     static void Migrate_V13_to_V14(GameSaveData data) => data.FixedHomelands = false;

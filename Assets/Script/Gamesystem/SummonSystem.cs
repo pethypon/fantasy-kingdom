@@ -39,6 +39,12 @@ public class SummonSystem : MonoBehaviour
     private BuildCursorController _cursor;
     private bool canPlace;
     readonly SummonTurnRules turnRules = new SummonTurnRules();
+    SummonPlacementRules realtimePlacement;
+    public bool CheckRealtimePlacement(Vector3Int pos,Team team,out string reason,out Status origin)
+    {
+        if(realtimePlacement==null)realtimePlacement=new SummonPlacementRules(turnGenerator.Systems);
+        return realtimePlacement.Check(pos,team,out reason,out origin);
+    }
     public double SummonCooldownRemaining(Team team) => turnRules.CooldownRemaining(team);
     public int SummonsThisTurn(Team team) => turnRules.Used(team);
     public CampaignRewards Rewards => factionState?.Rewards;
@@ -243,6 +249,7 @@ public class SummonSystem : MonoBehaviour
     /// <summary>指定チームでの設置可否を判定する（プレイヤー・AI共通）</summary>
     private bool CheckCanPlaceForTeam(Vector3Int pos, Team team)
     {
+        if(turnGenerator?.Simultaneous?.RealtimeV06==true)return CheckRealtimePlacement(pos,team,out _,out _);
         if (!territorysystem.IsInTerritory(pos, team)) return false;
         if (!mapcreate.HasTileAt(pos.x, pos.z) || mapcreate.Environment.BlocksMovement(pos.x, pos.z)) return false;
         if (IsCrystalPosition(pos) || turnGenerator.Systems.SubCrystalSystem?.HasCrystalAt(pos) == true) return false;

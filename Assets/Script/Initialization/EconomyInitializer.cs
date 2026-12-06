@@ -55,13 +55,9 @@ public static class EconomyInitializer
     {
         if (res == null) return;
 
-        res.Wood = GameConstants.InitWood;
-        res.Stone = GameConstants.InitStone;
-        res.Water = GameConstants.InitWater;
-        res.Bread = GameConstants.InitBread;
-        res.Citizen = GameConstants.InitCitizen;
-        res.Iron = GameConstants.InitIron;
-        res.MagicOre = GameConstants.InitMagicOre;
+        res.SetWhole(new FacilityData.ProductionBundle { Wood=GameConstants.InitWood,Stone=GameConstants.InitStone,
+            Water=GameConstants.InitWater,Bread=GameConstants.InitBread,Citizen=GameConstants.InitCitizen,
+            Iron=GameConstants.InitIron,MagicOre=GameConstants.InitMagicOre });
     }
 
     /// <summary>UnitRegistry にユニットを登録する</summary>

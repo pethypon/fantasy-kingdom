@@ -67,6 +67,8 @@ public class SimUnit
     public int Fatigue;
     // Remaining game seconds, never wall-clock timestamps. Kept independent by Clone.
     public double ActionCooldown, AttackCooldown, FatigueRecovery, SummonAttackRemaining;
+    public double MoveCooldown, PostMoveAttackDelay;
+    public RealtimeUnitTiming Timing = new RealtimeUnitTiming(1,.4,1.2,.6);
     public bool AttackWindingUp;
     public bool TimedRecovery, TimedHealingBlocked;
     public double HPRecoveryRemaining, BarrierRecoveryRemaining, HPQuietSeconds = 20, BarrierQuietSeconds = 15;
@@ -82,6 +84,7 @@ public class SimUnit
     public bool AssassinPassive;
     public int IceBindTurns, DeathCurseTurns, MartyrWardTurns;
     public bool ShieldStance;
+    public double IceBindRemaining,DeathCurseRemaining,MartyrWardRemaining,ShieldStanceRemaining,VisionZeroRemaining,ScoutVisionPenaltyRemaining;
     public int VisionZeroTurns, ScoutVisionPenaltyTurns, InnateVisionBonus;
     // Immutable current masks are shared by clones until this observer moves or its effects tick.
     public Vector3Int[] CapturedVisionCells;
@@ -119,6 +122,7 @@ public class SimUnit
         c.IsPrimaryCommander = IsPrimaryCommander; c.AssignedSkillId = AssignedSkillId;
         c.SkillCooldown = SkillCooldown; c.Fatigue = Fatigue;
         c.ActionCooldown = ActionCooldown; c.AttackCooldown = AttackCooldown;
+        c.MoveCooldown=MoveCooldown; c.PostMoveAttackDelay=PostMoveAttackDelay; c.Timing=Timing;
         c.FatigueRecovery = FatigueRecovery; c.SummonAttackRemaining = SummonAttackRemaining;
         c.AttackWindingUp = AttackWindingUp;
         c.TimedRecovery=TimedRecovery; c.TimedHealingBlocked=TimedHealingBlocked;
@@ -132,6 +136,8 @@ public class SimUnit
         c.AssassinPassive = AssassinPassive;
         c.IceBindTurns = IceBindTurns; c.DeathCurseTurns = DeathCurseTurns;
         c.MartyrWardTurns = MartyrWardTurns; c.ShieldStance = ShieldStance;
+        c.IceBindRemaining=IceBindRemaining; c.DeathCurseRemaining=DeathCurseRemaining; c.MartyrWardRemaining=MartyrWardRemaining;
+        c.ShieldStanceRemaining=ShieldStanceRemaining; c.VisionZeroRemaining=VisionZeroRemaining; c.ScoutVisionPenaltyRemaining=ScoutVisionPenaltyRemaining;
         c.VisionZeroTurns = VisionZeroTurns; c.ScoutVisionPenaltyTurns = ScoutVisionPenaltyTurns;
         c.InnateVisionBonus = InnateVisionBonus;
         c.CapturedVisionCells = CapturedVisionCells;

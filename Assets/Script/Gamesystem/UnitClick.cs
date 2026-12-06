@@ -317,7 +317,7 @@ public class UnitClick : MonoBehaviour
         playermove.MenuSwitch = false;
         turnGenerator.Systems.APSystem.ConsumeSkill(Team.Player, skill.APCost, playermove.SelectedUnit);
         playerattack.AttackSuccess = true;
-        if (turnGenerator.Simultaneous?.Enabled == true) actor.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill);
+        if (turnGenerator.Simultaneous?.Enabled == true) { actor.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill); if(turnGenerator.Simultaneous.RealtimeV06) SpecialSkillRuntime.MarkLegacySkillConsumed(actor,actor.SkillCooldown); }
 
         // ---- ML観測: プレイヤーのスキル使用をMLシステムに記録 ----
         if (turnGenerator.Systems.AICommander != null)

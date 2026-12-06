@@ -100,7 +100,8 @@ public static partial class SpecialSkillRuntime
                 else
                 {
                     if (cycle.targetId == actor.ReflectionLifeId) amount -= cycle.stolenAttack;
-                    if (cycle.sourceId == actor.ReflectionLifeId && State(owner).ownerTurn > cycle.startOwnerTurn) amount += cycle.stolenAttack;
+                    if (cycle.sourceId == actor.ReflectionLifeId && (IsRealtime(owner)
+                        ? RealtimeNowMs(owner) >= cycle.benefitAtMs : State(owner).ownerTurn > cycle.startOwnerTurn)) amount += cycle.stolenAttack;
                 }
             }
         }
@@ -143,13 +144,16 @@ public static partial class SpecialSkillRuntime
     {
         if(actor == null || scope == AbilityResetScope.Unconfigured) return;
         State(actor).scoutFreeAttackUsed=true; State(actor).scoutAttackUsedScope=scope;
+        if (IsRealtime(actor) && scope == AbilityResetScope.OwnerTurn) State(actor).freeAttackReadyAtMs = RealtimeNowMs(actor) + 30000;
         CombatRuleTelemetry.Record("ability_trigger",actor,actor,"ScoutFreeAttack");
     }
     public static void ConsumeFreeAP(Status actor, bool movement)
     {
         if (!TryFreeAPScope(actor, movement, out var scope)) return;
-        if (movement) { State(actor).scoutFreeMoveUsed = true; State(actor).scoutMoveUsedScope = scope; }
-        else { State(actor).scoutFreeAttackUsed = true; State(actor).scoutAttackUsedScope = scope; }
+        if (movement) { State(actor).scoutFreeMoveUsed = true; State(actor).scoutMoveUsedScope = scope;
+            if (IsRealtime(actor) && scope == AbilityResetScope.OwnerTurn) State(actor).freeMoveReadyAtMs = RealtimeNowMs(actor) + 30000; }
+        else { State(actor).scoutFreeAttackUsed = true; State(actor).scoutAttackUsedScope = scope;
+            if (IsRealtime(actor) && scope == AbilityResetScope.OwnerTurn) State(actor).freeAttackReadyAtMs = RealtimeNowMs(actor) + 30000; }
         CombatRuleTelemetry.Record("ability_trigger", actor, actor, movement ? "ScoutFreeMove" : "ScoutFreeAttack");
     }
 
@@ -186,6 +190,8 @@ public static partial class SpecialSkillRuntime
         if (HasAbility(actor, UnitSpecialSkill.GuardianLifeLink)
             && Definition(actor).guardianAttackCostReset != AbilityResetScope.Unconfigured)
             State(actor).guardianAttackCount = System.Math.Min(1000000, State(actor).guardianAttackCount + 1);
+        if (IsRealtime(actor) && Definition(actor)?.guardianAttackCostReset == AbilityResetScope.OwnerTurn
+            && State(actor).guardianAttackResetAtMs == 0) State(actor).guardianAttackResetAtMs = RealtimeNowMs(actor) + 30000;
         var systems = actor?.RuntimeSystems;
         systems?.MapCreate?.Environment?.NotifyAttack(actor, systems.TurnGenerator?.Context.Turn ?? 0);
     }
@@ -199,7 +205,10 @@ public static partial class SpecialSkillRuntime
         {
             int stolen = BoundedFloor(EffectiveATK(target) * SpecialSkillDefinition.PaladinStealFraction);
             State(attacker).paladinCycles.Add(new PaladinAttackCycle { sourceId = attacker.ReflectionLifeId,
-                targetId = target.ReflectionLifeId, stolenAttack = stolen, startOwnerTurn = State(attacker).ownerTurn });
+                targetId = target.ReflectionLifeId, stolenAttack = stolen, startOwnerTurn = State(attacker).ownerTurn,
+                realtimeInitialized = IsRealtime(attacker), benefitAtMs = RealtimeNowMs(attacker) + 30000,
+                returnAtMs = RealtimeNowMs(attacker) + 60000, expiresAtMs = RealtimeNowMs(attacker) + 90000 });
+            if (IsRealtime(attacker)) InvalidateRealtimeSchedule();
         }
         if (HasAbility(attacker, UnitSpecialSkill.MagicSniperLock) && attacker.IsAlive)
         {
@@ -211,6 +220,7 @@ public static partial class SpecialSkillRuntime
 
     public static void OnOwnerTurnEnd(GameSystems systems, Team team, int round)
     {
+        if (systems?.TurnGenerator?.Simultaneous?.Settings.combatVersion >= 6) return;
         var actors = new List<Status>(); CombatRegistry.Collect(actors);
         var isolatedAssassins = new HashSet<Status>();
         bool needsAssassinCheck = false;

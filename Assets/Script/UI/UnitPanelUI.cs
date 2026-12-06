@@ -612,7 +612,8 @@ public partial class UnitPanelUI : MonoBehaviour
         bool canAttack = !StatusEffectSystem.IsStunned(currentUnit) && apSystem != null
             && apSystem.CanAct(Team.Player, APSystem.ActionType.Attack, currentUnit);
         var liveClock=turnGenerator?.Simultaneous;
-        if(liveClock?.Enabled==true && (liveClock.IsWindingUp(currentUnit) || liveClock.AttackCooldownRemaining(currentUnit)>0)) canAttack=false;
+        if(liveClock?.Enabled==true && (liveClock.IsWindingUp(currentUnit) || liveClock.AttackCooldownRemaining(currentUnit)>0
+            || liveClock.PostMoveAttackDelayRemaining(currentUnit)>0)) canAttack=false;
 
         if (attackButton != null)
         {

@@ -343,6 +343,7 @@ public class VisionGenerator : MonoBehaviour
     void CalculateAndMergeVision(Status status, MapCreate mapcreate, CrystalSystem crystalsystem, HashSet<Vector3Int> targetSet)
     {
         if (status == null) return;
+        if(!RealtimeConstructionRules.IsComplete(status)) {status.VisionCell?.Clear();return;}
 
         if (status.VisionCell == null)
         {

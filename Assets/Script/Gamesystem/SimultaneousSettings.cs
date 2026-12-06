@@ -7,7 +7,7 @@ public enum SimultaneousSummonPolicy { [InspectorName("15秒の共通待機")] C
 public sealed class SimultaneousSettings : ScriptableObject
 {
     public const string ResourcePath = "GameContent/SimultaneousSettings";
-    [InspectorName("戦闘プロファイル版（2=従来、3=試験）")] public int combatVersion = 2;
+    [InspectorName("戦闘プロファイル版（2/3=移行前、6=移行試作）")] public int combatVersion = 2;
     [InspectorName("通常攻撃の基本AP"), Range(1,60)] public int normalAttackBaseAP = 3;
     [InspectorName("通常攻撃の開始間隔（秒）"), Min(.4f)] public float normalAttackCycleSeconds = 1.2f;
     [InspectorName("通常攻撃の予備動作（秒）"), Min(0)] public float normalAttackWindupSeconds = .6f;
@@ -64,7 +64,7 @@ public sealed class SimultaneousSettings : ScriptableObject
     }
     public void Sanitize()
     {
-        combatVersion = combatVersion >= 3 ? 3 : 2;
+        combatVersion = combatVersion >= 6 ? 6 : combatVersion >= 3 ? 3 : 2;
         normalAttackBaseAP = Mathf.Clamp(normalAttackBaseAP,1,60);
         normalAttackCycleSeconds = Safe(normalAttackCycleSeconds,1.2f,.4f,60);
         normalAttackWindupSeconds = Safe(normalAttackWindupSeconds,.6f,0,normalAttackCycleSeconds);
@@ -91,7 +91,7 @@ public sealed class SimultaneousSettings : ScriptableObject
     }
     static float Safe(float value,float fallbackValue,float minimum,float maximum)
         => float.IsNaN(value) || float.IsInfinity(value) ? fallbackValue : Mathf.Clamp(value,minimum,maximum);
-    public bool Valid => (combatVersion == 2 || combatVersion == 3) && normalAttackBaseAP >= 1 && normalAttackBaseAP <= 60
+    public bool Valid => (combatVersion == 2 || combatVersion == 3 || combatVersion == 6) && normalAttackBaseAP >= 1 && normalAttackBaseAP <= 60
         && Finite(normalAttackCycleSeconds,.4f,60) && Finite(normalAttackWindupSeconds,0,normalAttackCycleSeconds)
         && Finite(hpQuietSeconds,.1f,3600) && Finite(hpHealIntervalSeconds,.1f,3600) && Finite(hpHealPercent,0,1)
         && Finite(barrierQuietSeconds,.1f,3600) && Finite(barrierHealIntervalSeconds,.1f,3600) && Finite(barrierHealPercent,0,1)
@@ -116,6 +116,14 @@ public sealed class SimultaneousSettings : ScriptableObject
         individualFatigue=true; summonPolicy=SimultaneousSummonPolicy.DoubleAPUnlimited; summonAttackLockSeconds=3;
     }
     public void ApplyV03P1() { ApplyV03P0(); nonCombatRecovery=true; passiveSouls=true; groupsEnabled=true; }
+    // The compatibility presets above are retained during migration tests only. They are not a v0.6 product mode.
+    public void ApplyV06()
+    {
+        ApplyV03P1(); combatVersion=6; enabled=true; fractionalProduction=false;
+        groupsEnabled=true; groupMovement=true;
+        unitActionIntervalSeconds=.4f; apPerSecond=2; fatigueMaximum=3; fatigueRecoverySeconds=5;
+        summonPolicy=SimultaneousSummonPolicy.DoubleAPUnlimited; summonAttackLockSeconds=3;
+    }
     void OnValidate() => Sanitize();
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() { cached = null; }
 }

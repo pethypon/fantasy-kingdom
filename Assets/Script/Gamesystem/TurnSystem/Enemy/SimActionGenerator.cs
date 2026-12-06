@@ -91,7 +91,7 @@ public static class SimActionGenerator
     static void GenerateMoveActions(SimBoardState board, SimUnit unit, Team team,
         int ap, SimActionBuffer results)
     {
-
+        if(!board.CanMoveNow(unit)) return;
         int cost = board.CalcMoveCost(unit);
         if (cost > ap) return;
 
@@ -124,7 +124,7 @@ public static class SimActionGenerator
         Team enemyTeam, int ap, SimActionBuffer results)
     {
 
-        if (board.Simultaneous && unit.AttackCooldown > 1e-7 || unit.SummonAttackLocked || !board.Simultaneous && unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
+        if (unit.ATK<=0 || !board.HostilePreparationReady(unit) || board.Simultaneous && unit.AttackCooldown > 1e-7 || unit.SummonAttackLocked || !board.Simultaneous && unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
         int cost = board.CalcAttackCost(unit);
         if (cost > ap) return;
 
@@ -158,7 +158,7 @@ public static class SimActionGenerator
         if (!AttackPatterns.CanUseSkills(unit) || unit.AssignedSkillId < 0) return;
         if (unit.SkillCooldown > 0) return;
         if (!SkillData.Table.TryGetValue(unit.AssignedSkillId, out var skill)
-            || unit.SummonAttackLocked && SummonTurnRules.IsAttackSkill(skill)) return;
+            || SummonTurnRules.IsAttackSkill(skill) && (unit.SummonAttackLocked || !board.HostilePreparationReady(unit))) return;
         int skillCost = Mathf.Clamp(skill.APCost, 1, APSystem.MaximumSkillAP);
         if (skillCost > ap) return;
 
