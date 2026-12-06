@@ -25,6 +25,8 @@ public static class UIQualityAudit
         public string State, File;
         public int Width, Height, VisibleLabels, VisibleGlyphs, VisibleButtons, ScrollHiddenLabels;
         public float TextAreaFraction;
+        public int HeadVisible,HeadManaged,HeadPixelOverlapPairs,HeadSelectedPixelOverlapPairs;
+        public float HeadMaximumOffsetPixels;
         public List<LabelObservation> Labels = new List<LabelObservation>();
         public List<string> OverflowCandidates = new List<string>();
         public List<string> SmallButtonCandidates = new List<string>();
@@ -305,6 +307,13 @@ public static class UIQualityAudit
     static ScreenObservation Observe(Canvas canvas, string state, string file, Vector2Int size)
     {
         var result = new ScreenObservation { State = state, File = file, Width = size.x, Height = size.y };
+        var headLayout=canvas.transform.Find("UnitHeads")?.GetComponent<UnitHeadLayout>();
+        if(headLayout!=null)
+        {
+            headLayout.MeasureRenderedOverlaps(canvas.renderMode==RenderMode.ScreenSpaceOverlay?null:canvas.worldCamera,out int overlaps,out int selected);
+            result.HeadVisible=headLayout.RenderedHeads;result.HeadManaged=headLayout.ManagedHeads;result.HeadPixelOverlapPairs=overlaps;
+            result.HeadSelectedPixelOverlapPairs=selected;result.HeadMaximumOffsetPixels=headLayout.MaximumAppliedOffset;
+        }
         var full = new Rect(0, 0, size.x, size.y);
         foreach (var text in canvas.GetComponentsInChildren<TMP_Text>())
         {

@@ -55,6 +55,7 @@ public sealed class StrategicEconomyForecast
     readonly double[] temporaryIncome = new double[ResourceCount];
     readonly double[] probableProduction = new double[ResourceCount];
     bool[] operatingRecipes = Array.Empty<bool>();
+    bool[] splitRecipes = Array.Empty<bool>();
     readonly float[,] chainEdges = new float[ResourceCount, ResourceCount];
     AIBoardState preparedBoard;
     int generation = -1, reserveOverride, forecastOverride, citizenCapacity, warehouseBonus;
@@ -254,8 +255,34 @@ public sealed class StrategicEconomyForecast
         int expectedHPDamage = 0, expectedDeaths = 0;
         int starvationGrace = Mathf.Clamp(GameAuthoringRules.Active?.starvationGraceTurns ?? 10, 1, 100);
         if (operatingRecipes.Length < recipes.Count) Array.Resize(ref operatingRecipes, Mathf.Max(32, recipes.Count));
+        var splitRuntime = board.OwnSimultaneousRuntime;
+        bool splitProduction = EconomySystem.SplitProductionEnabled(splitRuntime);
+        if (splitRecipes.Length < recipes.Count) Array.Resize(ref splitRecipes, Mathf.Max(32, recipes.Count));
+        for (int r = 0; r < recipes.Count; r++) splitRecipes[r] = splitProduction
+            && EconomySystem.CanSplitProduction(recipeActors[r], r == replacedRecipe ? additionalRecipe : recipes[r]);
+        bool splitAdditional = splitProduction && hasRecipe && replacedRecipe < 0 && candidate?.ActionType == AIActionType.Build
+            && EconomySystem.CanSplitDefinition(candidate.FacilityDefinition != null ? candidate.FacilityDefinition.behaviourKind : candidate.Facility,
+                candidate.FacilityDefinition, additionalRecipe);
         for (int t = 0; t < turns; t++)
         {
+            if (splitProduction)
+            {
+                double horizon = splitRuntime.RoundRemaining + 30 * t;
+                double previousHorizon = t == 0 ? 0 : splitRuntime.RoundRemaining + 30 * (t - 1);
+                for (int r = 0; r < recipes.Count; r++)
+                {
+                    if (!splitRecipes[r]) continue;
+                    var output = t == 0 && !recipeActors[r].BuildingOperationAvailable ? default
+                        : (r == replacedRecipe ? additionalRecipe : recipes[r]).Output;
+                    AddSplitForecast(splitRuntime.Production, recipeActors[r].ReflectionLifeId, board.ActorTeam, output, previousHorizon, horizon);
+                }
+                if (splitAdditional) AddSplitForecast(splitRuntime.Production, null, board.ActorTeam, additionalRecipe.Output, previousHorizon, horizon);
+                AddOutput(Difference(splitRuntime.Production.PreviewRetired(board.ActorTeam, horizon),
+                    splitRuntime.Production.PreviewRetired(board.ActorTeam, previousHorizon)));
+                // These payouts arrive before owner-boundary maintenance, with the canonical storage limit.
+                if (EconomySystem.IsResourceCapacityEnforced(resourceBonus))
+                    for (int resource = 0; resource < CitizenIndex; resource++) stock[resource] = Math.Min(stock[resource], FactionState.BaseResourceCap + resourceBonus);
+            }
             if (schedule != null && schedule.Scheduled < Mathf.Min(3, schedule.Units.Count))
             {
                 var recruit = schedule.Units[schedule.Scheduled];
@@ -312,8 +339,8 @@ public sealed class StrategicEconomyForecast
             if (board.EnemyCrystalHP > 0) AddCrystalIncome(productionTurn);
             for (int r = 0; r < recipes.Count; r++)
                 if (operatingRecipes[r]) ProcessProduction(r == replacedRecipe ? additionalRecipe : recipes[r], productionTurn,
-                    ref breadFail, ref stopped, ref inputMask);
-            if (additionalOperating) ProcessProduction(additionalRecipe, productionTurn, ref breadFail, ref stopped, ref inputMask);
+                    ref breadFail, ref stopped, ref inputMask, splitRecipes[r]);
+            if (additionalOperating) ProcessProduction(additionalRecipe, productionTurn, ref breadFail, ref stopped, ref inputMask, splitAdditional);
             if (stock[BreadIndex] > 0 && stock[CitizenIndex] < capacity)
             {
                 stock[BreadIndex]--; demanded[BreadIndex]++;
@@ -386,7 +413,7 @@ public sealed class StrategicEconomyForecast
     }
 
     void ProcessProduction(FacilityData.FacilityLevelData recipe, int turn, ref bool breadFail,
-        ref bool stopped, ref int inputMask)
+        ref bool stopped, ref int inputMask, bool splitGuaranteed = false)
     {
         if (!recipe.HasProduction || !FacilityData.IsProductionTurn(turn, recipe)) return;
         // A due recipe retains requested inputs even when it cannot operate.
@@ -398,7 +425,7 @@ public sealed class StrategicEconomyForecast
             breadFail |= (inputMissing & (1 << BreadIndex)) != 0;
             stopped |= IsImportant(recipe); return;
         }
-        AddTo(stock, recipe.Input, -1); AddOutput(recipe.Output);
+        AddTo(stock, recipe.Input, -1); if (!splitGuaranteed) AddOutput(recipe.Output);
         // Only guaranteed bonuses may finance mandatory obligations.
         if (recipe.BonusChance1 >= 1) AddOutput(recipe.BonusOutput1);
         if (recipe.BonusChance2 >= 1) AddOutput(recipe.BonusOutput2);
@@ -406,6 +433,14 @@ public sealed class StrategicEconomyForecast
         if (recipe.BonusChance1 > 0 && recipe.BonusChance1 < 1) AddTo(probableProduction, recipe.BonusOutput1, recipe.BonusChance1);
         if (recipe.BonusChance2 > 0 && recipe.BonusChance2 < 1) AddTo(probableProduction, recipe.BonusOutput2, recipe.BonusChance2);
     }
+
+    void AddSplitForecast(SimultaneousProductionLedger ledger, string actor, Team owner, FacilityData.ProductionBundle output,
+        double previousHorizon, double horizon)
+        => AddOutput(Difference(ledger.Preview(actor, owner, output, horizon), ledger.Preview(actor, owner, output, previousHorizon)));
+    static FacilityData.ProductionBundle Difference(FacilityData.ProductionBundle current, FacilityData.ProductionBundle previous)
+        => new FacilityData.ProductionBundle { Wood = Math.Max(0, current.Wood - previous.Wood), Stone = Math.Max(0, current.Stone - previous.Stone),
+            Iron = Math.Max(0, current.Iron - previous.Iron), MagicOre = Math.Max(0, current.MagicOre - previous.MagicOre),
+            Wheat = Math.Max(0, current.Wheat - previous.Wheat), Bread = Math.Max(0, current.Bread - previous.Bread), Water = Math.Max(0, current.Water - previous.Water) };
 
     bool IsImportant(FacilityData.FacilityLevelData recipe)
     {

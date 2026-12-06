@@ -358,6 +358,7 @@ public class UnitClick : MonoBehaviour
     // ---- 移動先(MovePoint)クリック時の処理 ----
     private void HandleMovePointClick(Vector3 to)
     {
+        if(SimultaneousSelectionGroups.TryMoveGroup(this,to))return;
         var simultaneous = turnGenerator.Simultaneous;
         if (simultaneous?.Enabled == true)
         {
@@ -367,7 +368,35 @@ public class UnitClick : MonoBehaviour
         else CommitMoveDestination(to);
     }
     // Group commands reuse the exact single-unit move commit, with selection restored synchronously.
-
+    internal bool TryGroupSingleMove(Status actor,Vector3 destination)
+    {
+        if(playermove==null||turnGenerator?.Simultaneous?.Enabled!=true||actor==null||actor.team!=Team.Player||turnGenerator.DeveloperPlayerAIEnabled)return false;
+        Status primary=playermove.SelectedUnit,contextSelection=turnGenerator.Context.SelectUnit,clicked=playermove.ClickedUnit;
+        Vector3 position=playermove.SelectedUnitPosition,old=turnGenerator.Context.OldCell,next=turnGenerator.Context.NewCell;
+        bool menu=playermove.MenuSwitch;
+        try
+        {
+            playermove.SelectedUnit=actor;playermove.SelectedUnitPosition=actor.transform.position;turnGenerator.Context.SelectUnit=actor;
+            return turnGenerator.Simultaneous.TryCommit(actor,()=>CommitMoveDestination(destination),out _);
+        }
+        finally
+        {
+            playermove.SelectedUnit=primary!=null&&primary.IsAlive?primary:null;
+            turnGenerator.Context.SelectUnit=contextSelection!=null&&contextSelection.IsAlive?contextSelection:null;
+            playermove.SelectedUnitPosition=primary!=null&&primary.IsAlive?primary.transform.position:position;
+            playermove.ClickedUnit=clicked!=null&&clicked.IsAlive?clicked:null;
+            playermove.MenuSwitch=menu&&playermove.SelectedUnit!=null;
+            turnGenerator.Context.OldCell=turnGenerator.Context.SelectUnit!=null?turnGenerator.Context.SelectUnit.transform.position:old;
+            turnGenerator.Context.NewCell=next;
+            if(!turnGenerator.IsGameOver)
+            {
+                turnGenerator.Systems.MoveGenerator.MoveReset();
+                if(playermove.MenuSwitch)turnGenerator.Systems.MoveGenerator.MoveCore(playermove.SelectedUnit,playermove.SelectedUnitPosition);
+                if(primary!=null&&primary.IsAlive)turnGenerator.Systems.UnitPanelUI?.Show(primary);
+                else turnGenerator.Systems.UnitPanelUI?.Hide();
+            }
+        }
+    }
 
     // The preview marker is a convenience, never authorization to spend AP.
     internal bool CommitMoveDestination(Vector3 to)

@@ -9,17 +9,19 @@ using UnityEngine;
 public static class CombatV03MatchMetrics
 {
     static double next;
-    static int rows;
+    static int rows,match;
     static readonly StringBuilder csv=new StringBuilder(8192);
     public static void Start()
     {
-        next=0;rows=0;csv.Clear();
-        csv.AppendLine("gameSeconds,round,faction,units,buildings,hp,barrier,crystalHP,wood,stone,water,iron,bread,wheat,magic,citizens,souls,rawAP,reservedAP,attacksStarted,attacksResolved,attacksCancelled,windups,strategy");
+        next=0;match++;
+        if(rows>0)return;
+        csv.Clear();
+        csv.AppendLine("match,gameSeconds,round,faction,units,buildings,hp,barrier,crystalHP,wood,stone,water,iron,bread,wheat,magic,citizens,souls,rawAP,reservedAP,attacksStarted,attacksResolved,attacksCancelled,windups,strategy");
     }
-    public static void Sample(TurnGenerator turn,bool force=false)
+    public static bool Sample(TurnGenerator turn,bool force=false)
     {
         var live=turn?.Simultaneous;
-        if(live==null || rows>=10000 || !force && live.Elapsed<next) return;
+        if(live==null || rows>=10000 || !force && live.Elapsed<next) return false;
         next=live.Elapsed+5;
         foreach(Team team in new[]{Team.Player,Team.Enemy})
         {
@@ -34,7 +36,7 @@ public static class CombatV03MatchMetrics
             }
             var state=turn.Systems.FactionState;var r=state.GetResources(team);
             int souls=state.Rewards?.Account(team)?.souls ?? 0;
-            csv.Append(live.Elapsed.ToString("F3",CultureInfo.InvariantCulture)).Append(',').Append(turn.Context.Turn).Append(',').Append(team)
+            csv.Append(match).Append(',').Append(live.Elapsed.ToString("F3",CultureInfo.InvariantCulture)).Append(',').Append(turn.Context.Turn).Append(',').Append(team)
                 .Append(',').Append(units).Append(',').Append(buildings).Append(',').Append(hp).Append(',').Append(barrier).Append(',').Append(crystalHP)
                 .Append(',').Append(r.Wood).Append(',').Append(r.Stone).Append(',').Append(r.Water).Append(',').Append(r.Iron)
                 .Append(',').Append(r.Bread).Append(',').Append(r.Wheat).Append(',').Append(r.MagicOre).Append(',').Append(r.Citizen)
@@ -45,6 +47,7 @@ public static class CombatV03MatchMetrics
             csv.Append('"').Append((commander?.CurrentStrategyReason ?? "").Replace("\"","\"\"")).AppendLine("\"");
             rows++;
         }
+        return true;
     }
     public static void Write(string output) {File.WriteAllText(Path.Combine(output,"match-metrics.csv"),csv.ToString());}
 }

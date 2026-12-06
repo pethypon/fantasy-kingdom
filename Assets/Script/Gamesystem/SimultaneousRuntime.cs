@@ -18,6 +18,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
         public List<Cooldown> summonAttackLocks = new List<Cooldown>();
         public List<Cooldown> attackCooldowns = new List<Cooldown>();
         public SimultaneousRecoveryRules.Snapshot recovery;
+        public SimultaneousProductionLedger.Snapshot production;
         public bool Valid(int expectedRound)
         {
             if (string.IsNullOrEmpty(settingsJson) || settingsJson.Length > 16384) return false;
@@ -34,8 +35,17 @@ public sealed partial class SimultaneousRuntime : IDisposable
                 ids.Clear();
                 foreach(var c in summonAttackLocks) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.summonAttackLockSeconds) return false;
                 ids.Clear();
-                if(attackCooldowns != null) foreach(var c in attackCooldowns) if(c == null || string.IsNullOrEmpty(c.actor) || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.normalAttackCycleSeconds) return false;
+                if(attackCooldowns != null && attackCooldowns.Count > 65536) return false;
+                if(attackCooldowns != null) foreach(var c in attackCooldowns) if(c == null || string.IsNullOrEmpty(c.actor) || c.actor.Length > 128 || !ids.Add(c.actor) || !Finite(c.remaining) || c.remaining < 0 || c.remaining > rules.normalAttackCycleSeconds) return false;
                 if(recovery != null && !recovery.Valid) return false;
+                foreach(var c in resources.fatigueClocks) if(c.remaining > rules.fatigueRecoverySeconds+1e-7) return false;
+                if(recovery != null)
+                {
+                    if(recovery.soulRemaining > rules.passiveSoulIntervalSeconds+1e-7) return false;
+                    foreach(var c in recovery.actors) if(c.hpRemaining > Math.Max(rules.hpQuietSeconds,rules.hpHealIntervalSeconds)+1e-7
+                        || c.barrierRemaining > Math.Max(rules.barrierQuietSeconds,rules.barrierHealIntervalSeconds)+1e-7) return false;
+                }
+                if(production != null && !production.Valid || rules.fractionalProduction && production == null) return false;
                 return true;
             }
             finally { UnityEngine.Object.DestroyImmediate(rules); }
@@ -46,6 +56,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
     readonly Func<Status,bool> windingUpQuery;
     public SimultaneousResourceRules Resources => resources;
     public SimultaneousRecoveryRules Recovery { get; } = new SimultaneousRecoveryRules();
+    public SimultaneousProductionLedger Production { get; } = new SimultaneousProductionLedger();
     readonly Dictionary<string,double> ready = new Dictionary<string,double>();
     readonly Dictionary<string,double> summonAttackReady = new Dictionary<string,double>();
     readonly List<string> expired = new List<string>();
@@ -90,6 +101,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
             priority = saved.priority; BoardRevision = ActionRevision = saved.revision;
             resources.Restore(saved.resources);
             Recovery.Restore(saved.recovery);
+            Production.Restore(saved.production);
             foreach(var c in saved.cooldowns) ready[c.actor]=Elapsed+c.remaining;
             foreach(var c in saved.summonAttackLocks) summonAttackReady[c.actor]=Elapsed+c.remaining;
             if(saved.attackCooldowns != null) foreach(var c in saved.attackCooldowns) attackReady[c.actor]=Elapsed+c.remaining;
@@ -159,6 +171,8 @@ public sealed partial class SimultaneousRuntime : IDisposable
                 step=Math.Min(step,Math.Min(.1,NextAttackDeadline()));
                 step=Math.Min(step,resources.NextDeadline(Settings));
                 step=Math.Min(step,Recovery.NextDeadline(Settings));
+                bool split=EconomySystem.SplitProductionEnabled(this);
+                if(split) step=Math.Min(step,Production.NextDeadline);
                 if(step < 1e-9) step=Math.Min(backlog,1e-8);
                 backlog-=step; Elapsed+=step; roundElapsed+=step;
                 long resourceRevision=resources.Revision;
@@ -166,8 +180,11 @@ public sealed partial class SimultaneousRuntime : IDisposable
                 long recoveryRevision=Recovery.Revision;
                 long recoveryCombatRevision=Recovery.CombatRevision;
                 Recovery.Tick(turn.Systems,Settings,step,windingUpQuery);
+                long productionRevision=Production.Revision;
+                if(split) turn.Systems.EconomySystem?.TickSplitProduction(step,Production);
                 if(resources.Revision != resourceRevision || Recovery.Revision != recoveryRevision) BoardRevision++;
                 if(Recovery.CombatRevision != recoveryCombatRevision) ActionRevision++;
+                if(Production.Revision != productionRevision) BoardRevision++;
                 ReconcileReservations();
                 ResolveDueAttacks();
                 if(turn.IsGameOver) { CancelAllAttacks("終局"); return; }
@@ -303,7 +320,7 @@ public sealed partial class SimultaneousRuntime : IDisposable
     {
         if(!CanSave) throw new InvalidOperationException("攻撃予備動作・共通ラウンド等の処理完了後に保存してください。");
         var snapshot=new Snapshot { settingsJson=JsonUtility.ToJson(Settings),elapsed=Elapsed,roundElapsed=roundElapsed,backlog=backlog,
-            round=turn.Context.Turn,priority=priority,revision=BoardRevision,resources=resources.Capture(),recovery=Recovery.Capture() };
+            round=turn.Context.Turn,priority=priority,revision=BoardRevision,resources=resources.Capture(),recovery=Recovery.Capture(),production=Production.Capture() };
         var alive=new HashSet<string>();
         var actors=CombatRegistry.Enumerate();
         while(actors.MoveNext()) if(actors.Current != null && actors.Current.IsAlive) alive.Add(actors.Current.ReflectionLifeId);

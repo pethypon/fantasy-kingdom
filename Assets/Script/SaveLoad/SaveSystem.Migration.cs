@@ -58,6 +58,7 @@ public static partial class SaveSystem
             if(data.Simultaneous.resources != null && data.Simultaneous.resources.fatigueClocks == null)
                 data.Simultaneous.resources.fatigueClocks=new List<SimultaneousResourceRules.FatigueClock>();
             data.Simultaneous.recovery=null;
+            data.Simultaneous.production=null;
         }
     }
 

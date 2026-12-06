@@ -26,7 +26,7 @@ public sealed class SimultaneousSettings : ScriptableObject
     [InspectorName("複数選択・グループ")] public bool groupsEnabled;
     [InspectorName("部隊呼出にAltキーを使う（攻撃1・スキル2を維持）")] public bool groupRecallWithAlt = true;
     [InspectorName("グループ移動（比較試験）")] public bool groupMovement;
-    [InspectorName("5秒生産（比較試験）")] public bool fractionalProduction;
+    [InspectorName("5秒生産（比較試験・30秒ラウンド専用）")] public bool fractionalProduction;
     [InspectorName("同時行動制を既定にする")] public bool enabled = true;
     [InspectorName("共通ラウンド（秒）"), Min(1)] public float roundSeconds = 30;
     [InspectorName("AI陣営の行動間隔（秒）"), Min(.05f)] public float aiActionIntervalSeconds = .75f;

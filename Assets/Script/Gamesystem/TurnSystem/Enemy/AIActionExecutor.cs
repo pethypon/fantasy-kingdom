@@ -239,6 +239,7 @@ public class AIActionExecutor
             bool started=_turnGen.Simultaneous.TryStartAttackDetailed(unit,target,out var rejected,(success,loss)=> {
                 if(success) CompletedNormalAttacks++;
                 if(!success || target == null) return;
+                if(target.team != ActorTeam && _turnGen.Systems.VisionGenerator?.IsActorVisibleTo(ActorTeam,target) != true) return;
                 bool killed=!target.IsAlive && target.team != ActorTeam;
                 if(killed) _totalKills++;
                 RecordAttackLearning(unit,target,(int)System.Math.Min(int.MaxValue,(long)target.HP+loss),target.HP,killed,loss);

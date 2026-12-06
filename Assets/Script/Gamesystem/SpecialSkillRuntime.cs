@@ -142,6 +142,8 @@ public static partial class SpecialSkillRuntime
         // Confirmed actions alone consume their authored AP; no implicit random-skill discount.
         systems.MoveUndoSystem?.Clear();
         systems.FactionState.ModifyAP(caster.team, -actionCost);
+        if(systems.TurnGenerator?.Simultaneous?.CombatV03 == true)
+            SimultaneousResourceRules.AddFatigue(caster,1+GameConstants.GetExtraFatiguePerAction(caster.kind));
         State(caster).cooldown = definition.cooldown;
         systems.AICommander?.ObserveSpecialSkill(command);
         if (caster.team == Team.Player || systems.VisionGenerator != null

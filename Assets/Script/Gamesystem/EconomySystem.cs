@@ -6,7 +6,7 @@ using UnityEngine;
 /// レベル依存の資源生産（確率ボーナス含む）・維持費・特殊効果を処理する。
 /// さらにユニット維持費・市民パン消費・市民APボーナスも管理する。
 /// </summary>
-public class EconomySystem : MonoBehaviour
+public partial class EconomySystem : MonoBehaviour
 {
     private BuildSystem buildSystem;
     private FactionState factionState;
@@ -202,7 +202,10 @@ public class EconomySystem : MonoBehaviour
                 || !FacilityData.IsProductionTurn(turn, recipe)) continue;
             if (!FacilityData.CanAffordProduction(res, recipe.Input)) continue;
             FacilityData.ConsumeProduction(res, recipe.Input);
-            FacilityData.AddProduction(res, recipe.Output);
+            // The opt-in ledger already paid this independent guaranteed output over its actual exposure.
+            // Processing recipes and chance bonuses remain at the existing owner boundary.
+            if (!SplitProductionEnabled(factionState.Simultaneous) || !CanSplitProduction(actor, recipe))
+                FacilityData.AddProduction(res, recipe.Output);
             if (recipe.BonusChance1 > 0 && Random.value < recipe.BonusChance1)
                 FacilityData.AddProduction(res, recipe.BonusOutput1);
             if (recipe.BonusChance2 > 0 && Random.value < recipe.BonusChance2)

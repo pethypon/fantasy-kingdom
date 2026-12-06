@@ -65,8 +65,8 @@ public sealed class SimultaneousCombatPresentation : MonoBehaviour
         local=default;
         if(actor==null||!actor.IsAlive||view==null)return false;
         var screen=view.WorldToScreenPoint(actor.transform.position+Vector3.up*.65f);
-        if(screen.z<=0||screen.x<0||screen.x>Screen.width||screen.y<0||screen.y>Screen.height)return false;
-        return RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect,screen,null,out local);
+        if(screen.z<=0||screen.x<0||screen.x>view.pixelWidth||screen.y<0||screen.y>view.pixelHeight)return false;
+        return RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect,screen,canvas.renderMode==RenderMode.ScreenSpaceOverlay?null:canvas.worldCamera,out local);
     }
     public static bool CanShowActor(Status actor,VisionGenerator vision)
         => actor!=null && actor.IsAlive && (actor.team==Team.Player || vision!=null && vision.IsActorVisibleTo(Team.Player,actor));

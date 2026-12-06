@@ -168,7 +168,8 @@ public sealed partial class SimultaneousRuntime
             finally { depth--; committingActor=null; resolvingAttack=false; }
             ready[actor.ReflectionLifeId]=Elapsed+Settings.unitActionIntervalSeconds;
             if(success) { AttacksResolved++; LogCommand(command,"命中");
-                if(actor.team == Team.Player || turn.Systems.VisionGenerator.IsActorVisibleTo(Team.Player,actor))
+                if((actor.team == Team.Player || turn.Systems.VisionGenerator.IsActorVisibleTo(Team.Player,actor))
+                    && (command.Target.team == Team.Player || turn.Systems.VisionGenerator.IsActorVisibleTo(Team.Player,command.Target)))
                     ActionLogUI.LogAttack(KindNameJP.Get(actor),KindNameJP.Get(command.Target),hpBefore-command.Target.HP,!command.Target.IsAlive); }
             else { AttacksCancelled++; LogCommand(command,"不成立"); }
             BoardRevision++; ActionRevision++; command.completed?.Invoke(success,success ? Math.Max(0,hpBefore-command.Target.HP) : 0);
@@ -181,6 +182,7 @@ public sealed partial class SimultaneousRuntime
         LastAttackOutcome=result;
         if(command.Actor == null || command.Actor.team != Team.Player && turn.Systems.VisionGenerator?.IsActorVisibleTo(Team.Player,command.Actor) != true) return;
         CombatRuleTelemetry.Record("normal_command",command.Actor,command.Target,result);
-        ActionLogUI.Log($"{KindNameJP.Get(command.Actor)}：{result}");
+        bool targetKnown=command.Target != null && (command.Target.team==Team.Player || turn.Systems.VisionGenerator?.IsActorVisibleTo(Team.Player,command.Target)==true);
+        ActionLogUI.Log($"{KindNameJP.Get(command.Actor)}：{(!targetKnown && result=="命中" ? "攻撃確定" : result)}");
     }
 }
