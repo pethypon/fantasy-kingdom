@@ -23,6 +23,7 @@ public class AIActionExecutor
     int _totalKills;
 
     public int TotalKills { get => _totalKills; set => _totalKills = value; }
+    public long CompletedNormalAttacks { get; private set; }
     public BuildSystem BuildSystem { get => _buildSystem; set => _buildSystem = value; }
     public SummonSystem SummonSystem { get => _summonSystem; set => _summonSystem = value; }
     /// <summary>Latest execution outcome. A blocked move reveals only its attempted cell, never its occupant.</summary>
@@ -233,6 +234,20 @@ public class AIActionExecutor
             || !_moveGen.mapcreate.CanAttackAcrossTerrain(unit, target.transform.position))) return false;
         if (!_apSystem.CanAct(ActorTeam, APSystem.ActionType.Attack, unit)) return false;
 
+        if(_turnGen.Simultaneous?.CombatV03 == true)
+        {
+            bool started=_turnGen.Simultaneous.TryStartAttackDetailed(unit,target,out var rejected,(success,loss)=> {
+                if(success) CompletedNormalAttacks++;
+                if(!success || target == null) return;
+                if(target.team != ActorTeam && _turnGen.Systems.VisionGenerator?.IsActorVisibleTo(ActorTeam,target) != true) return;
+                bool killed=!target.IsAlive && target.team != ActorTeam;
+                if(killed) _totalKills++;
+                RecordAttackLearning(unit,target,(int)System.Math.Min(int.MaxValue,(long)target.HP+loss),target.HP,killed,loss);
+            });
+            if(!started) return Fail(rejected ?? "attack_command_rejected");
+            return true;
+        }
+
         int hpBefore = target.HP;
         int expectedHpLoss = AIActionEvaluator.EstimateEffectiveSpecialDamage(unit, target, board, out var expectedVictim);
         if (expectedVictim != target) expectedHpLoss = 0;
@@ -308,7 +323,7 @@ public class AIActionExecutor
         if (success)
         {
             int cooldown = GetSkillCooldown(skill);
-            unit.SkillCooldown = cooldown;
+            unit.SkillCooldown = cooldown; if(_turnGen.Simultaneous?.RealtimeV06==true) SpecialSkillRuntime.MarkLegacySkillConsumed(unit,cooldown);
             { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[AIActionExecutor] スキルクールダウン設定: {unit.kind} '{skill.Name}' → {cooldown}ターン"); }
         }
 

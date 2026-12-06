@@ -10,13 +10,15 @@ using UnityEngine;
 /// </summary>
 public partial class AICommander
 {
-    IEnumerator simultaneousDecision;
+    IEnumerator simultaneousDecision, simultaneousRoundSetup;
+    bool simultaneousRoundReady;
     AIAction simultaneousPending;
     int simultaneousRound = -1;
-    long simultaneousPreparedRevision;
+    long simultaneousPreparedRevision, simultaneousKnownCompletedAttacks;
     double simultaneousNextDecision, simultaneousNextTactical, simultaneousNextStrategy, simultaneousNextEconomy;
     double simultaneousObservedAt, simultaneousLastSuccess = double.NegativeInfinity, simultaneousDecisionCpu;
     bool simultaneousEconomyDue;
+    double simultaneousNextHistoryMaintenance;
     readonly List<AIAction> simultaneousActions = new List<AIAction>(64);
     readonly List<AIAction> simultaneousTop = new List<AIAction>(8);
     readonly Dictionary<AIAction,float> simultaneousLookahead = new Dictionary<AIAction,float>();
@@ -33,11 +35,33 @@ public partial class AICommander
     {
         var mode = _turnGen?.Simultaneous;
         if (mode?.Enabled != true || mode.Paused || _turnGen.IsGameOver) return;
+        long completedAttacks = _actionExecutor.CompletedNormalAttacks;
+        if (completedAttacks > simultaneousKnownCompletedAttacks) simultaneousLastProgress = now;
+        simultaneousKnownCompletedAttacks = completedAttacks;
         long began = Stopwatch.GetTimestamp();
         try
         {
-            // One owner boundary per common round, rather than restarting ExecuteTurn every frame.
-            if (simultaneousRound != _turnGen.Context.Turn) BeginSimultaneousRound(now);
+            // v0.6 owns one persistent planner for the battle, independent of Context.Turn.
+            bool realtime=mode.Settings.combatVersion>=6;
+            if (simultaneousRound<0 || !realtime && simultaneousRound != _turnGen.Context.Turn)
+            {
+                StopSimultaneous(); simultaneousRound = _turnGen.Context.Turn;
+                simultaneousRoundSetup = BeginSimultaneousRoundSteps(now);
+            }
+            if (simultaneousRoundSetup != null)
+            {
+                bool setupRunning;
+                AITurnBudget.Begin(100);
+                try { setupRunning=simultaneousRoundSetup.MoveNext(); } finally { AITurnBudget.Pause(); }
+                if (!setupRunning)
+                { (simultaneousRoundSetup as IDisposable)?.Dispose(); simultaneousRoundSetup = null; simultaneousRoundReady = true; }
+                return;
+            }
+            if(realtime && now>=simultaneousNextHistoryMaintenance)
+            {
+                simultaneousNextHistoryMaintenance=now+5;
+                CleanupDeadUnitHistory();
+            }
             if (simultaneousPending != null || now < simultaneousNextDecision) return;
             // Scoring holds observed actor references across yields. A committed board
             // change invalidates that work before it can read a moved, now-hidden actor.
@@ -70,6 +94,8 @@ public partial class AICommander
             UnityEngine.Debug.LogException(error);
             (simultaneousDecision as IDisposable)?.Dispose();
             simultaneousDecision = null; simultaneousPending = null;
+            if (simultaneousRoundSetup != null)
+            { (simultaneousRoundSetup as IDisposable)?.Dispose(); simultaneousRoundSetup=null; simultaneousRound=-1; simultaneousRoundReady=false; }
             simultaneousNextDecision = now + Math.Max(.5,mode.Settings.aiDecisionTickSeconds);
         }
         finally
@@ -81,9 +107,8 @@ public partial class AICommander
         }
     }
 
-    void BeginSimultaneousRound(double now)
+    IEnumerator BeginSimultaneousRoundSteps(double now)
     {
-        StopSimultaneous();
         simultaneousRound = _turnGen.Context.Turn;
         _turnCount = simultaneousRound;
         _actedUnits.Clear(); turnMovementHistory.Clear(); _triedStrategies.Clear();
@@ -91,63 +116,105 @@ public partial class AICommander
         _buildSystem = _turnGen.Systems.BuildSystem;
         _summonSystem = _turnGen.Systems.SummonSystem;
         _actionExecutor.BuildSystem = _buildSystem; _actionExecutor.SummonSystem = _summonSystem;
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupBoard))
+        {
         _board = new AIBoardState(_moveGen,_attackPoint,_apSystem,_unitSet,_crystalSystem,_visionGen,
             _buildSystem,_summonSystem,_factionState,_subCrystalSystem,_turnCount,_sharedMemory,_actorTeam);
         _board.DungeonSystem = _turnGen.Systems.DungeonSystem;
         _board.MapCreate = _mapCreate; _board.TerritorySystem = _turnGen.Systems.TerritorySystem;
         _board.ReconThreatLevel = _threatLevel.Level; _board.SpecialSystems = _turnGen.Systems; _board.Governor = _governor;
+        }
+        yield return null;
         _governor.BreadReserveTurns = GameAuthoringRules.Active?.aiBreadReserveTurns ?? _threatLevel.BreadReserveTurns;
-        _governor.Evaluate(_board);
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupGovernor)) _governor.Evaluate(_board);
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupStrategy))
+        {
         _personality.UpdateBossReference(_board.AliveEnemyUnits);
         _rng.SetTurnSeed(_turnCount);
         var decision = _strategyPlanner.DecideStrategy(_board,_personality,_threatLevel,_turnCount);
         _currentStrategy = decision.Strategy; CurrentStrategyReason = decision.Reason ?? ""; _apBudget = decision.Budget;
         _triedStrategies.Add(_currentStrategy);
+        }
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupLearning))
         if (CanLearn && !_hierarchicalMode && AIConfig.IsMLEnabled)
         {
             _mlIntegration.ObservePlayerFormation(_board.AlivePlayerUnits,_board.EnemyCrystalPos,_turnCount);
             _mlIntegration.OnTurnStart(_currentStrategy,_threatLevel.Level,_board,_turnCount);
         }
-        BeginReflectionTurn(); _evolution.BeginTurn(_board);
-        if (CanLearn) _playerModel?.Observe(_board);
-        BeginOperationTurn();
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupReflection))
+        { BeginReflectionTurn(); _evolution.BeginTurn(_board); }
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupOperations))
+        { if (CanLearn) _playerModel?.Observe(_board); BeginOperationTurn(); }
+        yield return null;
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousSetupSearch))
+        {
         simultaneousSearch = new AISearchEngine(_threatLevel.SearchDepth,_threatLevel.SearchCandidateLimit,_rng);
         simultaneousSearch.SetSimulationReferences(_moveGen,_unitSet,_crystalSystem,_apSystem);
         simultaneousSearch.ResponseModel = _playerModel?.CreateResponseModel(_threatLevel.Level,
             CanLearn && AIConfig.IsMLEnabled ? _mlIntegration.Profiler.Profile : null);
         simultaneousNextDecision = simultaneousNextTactical = simultaneousNextStrategy = simultaneousNextEconomy = now;
         MaintainRuntimeHistory(++runtimeOwnTurns);
+        }
     }
 
     IEnumerator PrepareSimultaneousDecision(double now)
     {
         var mode = _turnGen.Simultaneous;
         _board.Refresh(); boardReadyAfterAction = false;
-        _board.RemainingPlannedActionSlots = Math.Max(1,(int)(mode.Settings.roundSeconds / mode.Settings.aiActionIntervalSeconds));
+        yield return null;
+        _board.RemainingPlannedActionSlots = Math.Max(1,(int)((mode.Settings.combatVersion>=6
+            ? SimBoardState.SimultaneousHorizonSeconds : mode.Settings.roundSeconds) / mode.Settings.aiActionIntervalSeconds));
         if (_board.EnemyAP <= 0 && !AIActionGenerator.HasFreeBattleAction(_board)) yield break;
-        _governor.Evaluate(_board);
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionGovernor)) _governor.Evaluate(_board);
+        yield return null;
         simultaneousEconomyDue = now >= simultaneousNextEconomy;
         if (simultaneousEconomyDue) simultaneousNextEconomy = now + mode.Settings.aiEconomyTickSeconds;
         if (now >= simultaneousNextStrategy)
         {
-            ApplyIterationStrategy(_strategyPlanner.DecideStrategy(_board,_personality,_threatLevel,_turnCount));
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionStrategy))
+            {
+            if (!mode.Settings.nonCombatRecovery) ApplyIterationStrategy(_strategyPlanner.DecideStrategy(_board,_personality,_threatLevel,_turnCount));
             _evolution.UpdateObjective(_board);
             if (CanLearn) _playerModel?.Observe(_board);
             simultaneousNextStrategy = now + mode.Settings.aiStrategicTickSeconds;
+            }
+            yield return null;
         }
         if (now >= simultaneousNextTactical)
         {
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionTactical))
+            {
             if (_threatLevel.UseRoleAssignment) _roleAssigner.AssignRoles(_board,_currentStrategy,_personality);
             RefreshOperationPlanning();
+            UpdateSimultaneousTacticalStrategy(now);
             simultaneousNextTactical = now + mode.Settings.aiTacticalTickSeconds;
+            }
         }
         yield return null;
-        AIActionEvaluator.EvaluateAllInto(simultaneousActions,_personality,_board,_learning,_currentStrategy);
+        var evaluation=AIActionEvaluator.EvaluateAllSteps(simultaneousActions,_personality,_board,_learning,_currentStrategy);
+        try
+        {
+            long sliceBegan=Stopwatch.GetTimestamp();
+            while(evaluation.MoveNext())
+            {
+                if((Stopwatch.GetTimestamp()-sliceBegan)*1000d/Stopwatch.Frequency < mode.Settings.aiFrameBudgetMs) continue;
+                yield return null; sliceBegan=Stopwatch.GetTimestamp();
+            }
+        }
+        finally { (evaluation as IDisposable)?.Dispose(); }
         AIOrientation.AppendCandidates(_board,simultaneousActions);
         for(int i=simultaneousActions.Count-1;i>=0;i--)
         {
             var action = simultaneousActions[i];
             if ((!simultaneousEconomyDue && Economic(action)) || action.Unit != null && !mode.CanAct(action.Unit,out _)
+                || action.ActionType == AIActionType.Attack && action.Unit != null && mode.AttackCooldownRemaining(action.Unit)>1e-8
+                || action.Unit!=null && IsRealtimeMove(action) && mode.MoveCooldownRemaining(action.Unit)>1e-8
+                || action.Unit!=null && action.ActionType==AIActionType.Attack && mode.PostMoveAttackDelayRemaining(action.Unit)>1e-8
                 || action.APCost > _board.EnemyAP) simultaneousActions.RemoveAt(i);
         }
         yield return null;
@@ -185,21 +252,28 @@ public partial class AICommander
             CompleteCognitiveLookahead(simultaneousSearch,simultaneousLookahead,simultaneousActions);
             LastSearchMaxSliceMs = simultaneousSearch.LastMaxSliceMs;
         }
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionSafety))
+        {
+        ApplySimultaneousTacticalSafety(simultaneousActions);
         ApplyAntiOscillationPenalty(simultaneousActions);
-        ApplyAPReservationPenalty(simultaneousActions,CalcReservedAP());
+        ApplySimultaneousCombinedReservation(simultaneousActions);
+        }
         simultaneousFailures.Clear();
-        simultaneousPending = SelectBestAction(simultaneousActions,simultaneousFailures);
+        using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousDecisionSelection))
+            simultaneousPending = SelectBestAction(simultaneousActions,simultaneousFailures);
     }
 
     static bool Economic(AIAction action) => action.ActionType == AIActionType.Build || action.ActionType == AIActionType.Upgrade
         || action.ActionType == AIActionType.Summon || action.ActionType == AIActionType.SubCrystal;
+    static bool IsRealtimeMove(AIAction action)=>action.ActionType==AIActionType.Move || action.ActionType==AIActionType.Retreat
+        || action.ActionType==AIActionType.Support || action.ActionType==AIActionType.Surround || action.ActionType==AIActionType.DefenseRepos;
 
     /// <summary>Called only by the common driver after both factions prepared their commands.</summary>
     public bool CommitSimultaneous(double now)
     {
         var mode = _turnGen?.Simultaneous;
         if (mode?.Enabled != true || mode.Paused || _turnGen.IsGameOver || simultaneousPending == null) return false;
-        if (simultaneousRound != _turnGen.Context.Turn) { simultaneousPending=null; return false; }
+        if (mode.Settings.combatVersion<6 && simultaneousRound != _turnGen.Context.Turn) { simultaneousPending=null; return false; }
         if (now - simultaneousObservedAt < mode.Settings.aiReactionDelaySeconds
             || now - simultaneousLastSuccess < mode.Settings.aiActionIntervalSeconds) return false;
         var action = simultaneousPending; simultaneousPending = null;
@@ -209,22 +283,29 @@ public partial class AICommander
         {
             // The executor refreshes logical vision/occupancy and revalidates every cost,
             // target and mask inside the shared transaction before touching resources.
-            _visionGen.VisionPoint(_mapCreate,_moveGen,_crystalSystem);
-            _board.Refresh();
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousCommitVision)) _visionGen.VisionPoint(_mapCreate,_moveGen,_crystalSystem);
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousCommitBoard)) _board.Refresh();
             bool hiddenTarget=action.TargetUnit != null && action.TargetUnit.team != _actorTeam
                 && !_visionGen.IsActorVisibleTo(_actorTeam,action.TargetUnit);
             // A previously locked shot may execute by its formal rules, but hidden
             // target state must never enter observed learning features.
-            bool success = hiddenTarget ? _actionExecutor.Execute(action,_board) : ExecuteReflectedAction(action);
+            bool success;
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousCommitAction))
+                success = hiddenTarget ? _actionExecutor.Execute(action,_board) : ExecuteReflectedAction(action);
             _governor.Telemetry(action,success);
             if (!success) { SimultaneousRejectedActions++; return false; }
             simultaneousLastSuccess = now; SimultaneousSuccessfulActions++;
+            if (action.ActionType == AIActionType.Attack && !mode.CombatV03
+                || action.ActionType == AIActionType.SkillUse && action.TargetUnit?.team != _actorTeam) simultaneousLastProgress=now;
             _totalStats.Record(action.ActionType); _totalKills = _actionExecutor.TotalKills;
+            using (AIPerformanceCounters.Measure(AIPerformanceStage.SimultaneousCommitLearning))
+            {
             if(!hiddenTarget) { RecordCampaignAction(action); _evolution.Record(action); _advanced.Plans.RecordSuccess(action); }
             if(!hiddenTarget && CanLearn && !_hierarchicalMode && AIConfig.IsMLEnabled) _mlIntegration.RecordAction(action,_board,true,_turnCount);
+            }
             if(action.Unit != null)
             {
-                _actedUnits.Add(action.Unit);
+                if(mode.Settings.combatVersion<6) _actedUnits.Add(action.Unit);
                 if(action.ActionType == AIActionType.Move || action.ActionType == AIActionType.Retreat
                     || action.ActionType == AIActionType.Support || action.ActionType == AIActionType.Surround || action.ActionType == AIActionType.DefenseRepos)
                     AIRuntimeMaintenance.RecordPosition(_unitPositionHistory,action.Unit,AIBoardState.ToCell(action.TargetPos));
@@ -243,10 +324,11 @@ public partial class AICommander
     /// <summary>Discard old-round candidates and flush learning once; saved strategic memory stays owned.</summary>
     public void StopSimultaneous(bool endRound = true)
     {
+        var setup = simultaneousRoundSetup; simultaneousRoundSetup=null; (setup as IDisposable)?.Dispose();
         var pending = simultaneousDecision; simultaneousDecision=null; simultaneousPending=null;
         (pending as IDisposable)?.Dispose();
         simultaneousActions.Clear(); simultaneousTop.Clear(); simultaneousLookahead.Clear();
-        if (simultaneousRound >= 0 && endRound) { EndReflectionTurn(); EndExplorationTurn(); }
-        simultaneousRound = -1;
+        if (simultaneousRound >= 0 && simultaneousRoundReady && endRound) { EndReflectionTurn(); EndExplorationTurn(); }
+        simultaneousRound = -1; simultaneousRoundReady = false;
     }
 }

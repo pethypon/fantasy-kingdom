@@ -157,6 +157,10 @@ public class InputHintUI : MonoBehaviour
                 .Replace("<color=#AAFFAA>[Enter]</color> ターン終了", "")
                 .Replace("<color=#DDAAFF>[Enter]</color> ターン終了", "")
                 .Replace("[Enter] ターン終了", "");
+            if(expanded && turnGenerator.Simultaneous.Settings.groupsEnabled)
+                text+="\n[Shift+味方クリック] 追加選択　[Ctrl+1～9] 部隊登録　["+(turnGenerator.Simultaneous.Settings.groupRecallWithAlt ? "Alt+" : "")+"1～9] 部隊呼出";
+            if(expanded && turnGenerator.Simultaneous.Settings.groupMovement)
+                text+="　[移動先クリック] 部隊を1手ずつ移動";
         }
         _hintText.text = text;
     }

@@ -41,7 +41,7 @@ public sealed class GameAuthoringRules : ScriptableObject
     public FacilityData.ProductionBundle unitExtraUpkeep;
     [Tooltip("有効な攻撃が命中した時の最低ダメージ。レベル差や防御力による0ダメージを防ぎます。シールドや完全無効は除きます。")]
     [Range(1, 100)] public int minimumAttackDamage = 1;
-    [Range(1, 50)] public int moveAP = 3, attackAP = 2;
+    [Range(1, 50)] public int moveAP = 2, attackAP = 3;
     [Range(0, 50)] public int heightAP = 2;
     [Range(0, 10)] public int citizenAP = 1, breadPerCitizen = 1;
     [Range(1, 100)] public int starvationGraceTurns = 10;
@@ -115,9 +115,7 @@ public sealed class GameAuthoringRules : ScriptableObject
     static void CopyResources(FactionState.ResourceData from, FactionState.ResourceData to)
     {
         if (from == null || to == null) return;
-        to.Wood = Mathf.Max(0, from.Wood); to.Stone = Mathf.Max(0, from.Stone);
-        to.Iron = Mathf.Max(0, from.Iron); to.MagicOre = Mathf.Max(0, from.MagicOre);
-        to.Wheat = Mathf.Max(0, from.Wheat); to.Bread = Mathf.Max(0, from.Bread);
-        to.Water = Mathf.Max(0, from.Water); to.Citizen = Mathf.Max(0, from.Citizen);
+        to.SetWhole(new FacilityData.ProductionBundle { Wood=from.Wood,Stone=from.Stone,Iron=from.Iron,MagicOre=from.MagicOre,
+            Wheat=from.Wheat,Bread=from.Bread,Water=from.Water,Citizen=from.Citizen });
     }
 }

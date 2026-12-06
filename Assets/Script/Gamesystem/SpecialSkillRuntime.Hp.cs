@@ -96,6 +96,7 @@ public static partial class SpecialSkillRuntime
         { LastHpChange = new HpChangeResult(source, target, amount, 0, 0, kind, cause); return 0; }
         var recipient = redirected ? target : ResolveDamageRecipient(target, amount, kind, respectShield, cause);
         int loss = ApplyHpChangeCore(source, target, amount, kind, redirected, respectShield, deferCleanup, cause, out int hpLoss, out int barrierLoss);
+        if (hpLoss > 0 || barrierLoss > 0) SimultaneousResourceRules.Runtime(recipient)?.Recovery.RecordLoss(recipient);
         if (!redirected && source != null && target != null && source != target && amount > 0
             && (cause == HpChangeCause.NormalAttack || cause == HpChangeCause.Skill))
             MainCrystalRules.RegisterAttack(target, source.team, source.RuntimeSystems?.TurnGenerator?.Context.Turn ?? -1);

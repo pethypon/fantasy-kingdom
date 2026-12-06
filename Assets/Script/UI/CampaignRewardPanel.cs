@@ -13,7 +13,7 @@ public static class CampaignRewardPanel
         var backdrop = UIFactory.AddImage(card.gameObject, new Color(.11f,.13f,.18f));
         GameUITheme.Current?.StylePanel(backdrop);
         var font = UIFactory.LoadDefaultFont();
-        var heading = UIFactory.CreateTMP("見出し", card, $"第{round}ターンの報酬", 43, font);
+        var heading = UIFactory.CreateTMP("見出し", card, rewards.realtime?$"報酬を選択　{round}":$"第{round}ターンの報酬", 43, font);
         heading.color = new Color(1f, .9f, .69f);
         heading.fontStyle = TMPro.FontStyles.Bold;
         UIFactory.SetAnchors(heading, .05f, .79f, .95f, .94f);

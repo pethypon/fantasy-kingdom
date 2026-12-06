@@ -53,6 +53,9 @@ public static partial class SaveSystem
         public string MatchId = Guid.NewGuid().ToString("N");
 
         public string SaveDate;
+        public bool PreserveLegacySave;
+        public bool EstimatedRealtimeClock;
+        public int MigratedFromVersion;
         public int Turn;
         public int ThreatLevel;
         public SummonTurnRules.Snapshot SummonTurn;

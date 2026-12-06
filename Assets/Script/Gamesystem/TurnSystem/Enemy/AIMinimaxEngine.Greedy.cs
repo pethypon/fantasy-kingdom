@@ -13,6 +13,7 @@ public partial class AIMinimaxEngine
     // ================================================================
     IEnumerator SimulateGreedyTurnSteps(SimBoardState board, Team team)
     {
+        if (board.Simultaneous) yield break; // No zero-time remainder-of-turn in simultaneous play.
         _greedyActedUnits.Clear();
 
         for (int step = 0; step < _greedyActionsPerTurn; step++)

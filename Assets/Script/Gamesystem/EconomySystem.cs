@@ -6,7 +6,7 @@ using UnityEngine;
 /// レベル依存の資源生産（確率ボーナス含む）・維持費・特殊効果を処理する。
 /// さらにユニット維持費・市民パン消費・市民APボーナスも管理する。
 /// </summary>
-public class EconomySystem : MonoBehaviour
+public partial class EconomySystem : MonoBehaviour
 {
     private BuildSystem buildSystem;
     private FactionState factionState;
@@ -33,7 +33,21 @@ public class EconomySystem : MonoBehaviour
     }
     /// <summary>Refresh capacities only. Never consumes materials, pays maintenance, or advances a production turn.</summary>
     public void RecalculateCapacity(Team team)
-        => RecalculateCapacity(buildSystem, factionState, team);
+    {
+        if(!RealtimeEnabled || RealtimeCompletionQuery==null) { RecalculateCapacity(buildSystem,factionState,team);return; }
+        if(buildSystem==null || factionState==null)return;
+        long citizens=0,storage=0;var parent=buildSystem.GetBuildingParent(team);
+        if(parent!=null)foreach(Transform child in parent)
+        {
+            var actor=child.GetComponent<Status>();if(actor==null || !actor.IsAlive || !RealtimeComplete(actor))continue;
+            var recipe=FacilityData.GetLevel(actor,actor.Level);
+            if(actor.facilityKind==FacilityKind.House || actor.facilityKind==FacilityKind.LuxuryHouse)citizens+=recipe.SpecialValue;
+            if(actor.facilityKind==FacilityKind.Warehouse)storage+=recipe.SpecialValue;
+        }
+        var nation=factionState.GetNation(team);
+        nation.CitizenCapacity=(int)System.Math.Min(int.MaxValue-FactionState.BaseCitizenCap,citizens);
+        nation.ResourceCapacity=(int)System.Math.Min(int.MaxValue-FactionState.BaseResourceCap,storage);nation.BarracksXP=0;
+    }
 
     /// <summary>Use the builder's own faction, including isolated simulations and developer fixtures.</summary>
     public static void RecalculateCapacity(BuildSystem buildSystem, FactionState factionState, Team team)
@@ -43,7 +57,7 @@ public class EconomySystem : MonoBehaviour
         var parent = buildSystem.GetBuildingParent(team);
         if (parent != null) foreach (Transform child in parent)
         {
-            var actor = child.GetComponent<Status>(); if (actor == null || !actor.IsAlive) continue;
+            var actor = child.GetComponent<Status>(); if (actor == null || !actor.IsAlive || !RealtimeConstructionRules.IsComplete(actor)) continue;
             var recipe = FacilityData.GetLevel(actor, actor.Level);
             if (actor.facilityKind == FacilityKind.House || actor.facilityKind == FacilityKind.LuxuryHouse) citizens += recipe.SpecialValue;
             if (actor.facilityKind == FacilityKind.Warehouse) storage += recipe.SpecialValue;
@@ -60,6 +74,8 @@ public class EconomySystem : MonoBehaviour
     /// </summary>
     public void ProcessTurn(Team team)
     {
+        // Kept as a migration/legacy test adapter only. Live realtime accounts never use a global turn payout.
+        if (RealtimeEnabled) return;
         if (buildSystem == null || factionState == null) return;
 
         var res = team == Team.Player ? factionState.PlayerResources : factionState.EnemyResources;
@@ -202,7 +218,10 @@ public class EconomySystem : MonoBehaviour
                 || !FacilityData.IsProductionTurn(turn, recipe)) continue;
             if (!FacilityData.CanAffordProduction(res, recipe.Input)) continue;
             FacilityData.ConsumeProduction(res, recipe.Input);
-            FacilityData.AddProduction(res, recipe.Output);
+            // The opt-in ledger already paid this independent guaranteed output over its actual exposure.
+            // Processing recipes and chance bonuses remain at the existing owner boundary.
+            if (!SplitProductionEnabled(factionState.Simultaneous) || !CanSplitProduction(actor, recipe))
+                FacilityData.AddProduction(res, recipe.Output);
             if (recipe.BonusChance1 > 0 && Random.value < recipe.BonusChance1)
                 FacilityData.AddProduction(res, recipe.BonusOutput1);
             if (recipe.BonusChance2 > 0 && Random.value < recipe.BonusChance2)
@@ -303,7 +322,7 @@ public class EconomySystem : MonoBehaviour
         {
             // パン不足：持っているパンは全消費するが、市民減少は猶予期間後
             int fedCitizens = breadCost > 0 ? res.Bread / breadCost : res.Citizen;
-            res.Bread = 0;
+            res.ClearBread();
             nation.StarvationCounter++;
 
             int graceTurns = Mathf.Clamp(GameAuthoringRules.Active?.starvationGraceTurns ?? StarvationGraceTurns, 1, 100);
@@ -336,13 +355,7 @@ public class EconomySystem : MonoBehaviour
     private void ClampResources(FactionState.ResourceData res, int warehouseBonus)
     {
         int cap = FactionState.BaseResourceCap + warehouseBonus;
-        res.Wood     = Mathf.Min(res.Wood, cap);
-        res.Stone    = Mathf.Min(res.Stone, cap);
-        res.Iron     = Mathf.Min(res.Iron, cap);
-        res.MagicOre = Mathf.Min(res.MagicOre, cap);
-        res.Wheat    = Mathf.Min(res.Wheat, cap);
-        res.Bread    = Mathf.Min(res.Bread, cap);
-        res.Water    = Mathf.Min(res.Water, cap);
+        res.ClampScaled(cap);
         // Citizen は倉庫容量の対象外（House の収容で管理）
     }
 }

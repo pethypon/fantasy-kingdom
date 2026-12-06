@@ -5,8 +5,9 @@ using UnityEngine;
 /// 両チームの NationState を束ねる薄いラッパー。
 /// 既存コードの Team パラメータ付き API をそのまま維持する。
 /// </summary>
-public class FactionState : MonoBehaviour
+public partial class FactionState : MonoBehaviour
 {
+    internal SimultaneousRuntime Simultaneous { get; set; }
     public CampaignRewards Rewards { get; internal set; }
 
     // ==== 共有型定義（既存コードとの互換性維持） ====
@@ -27,23 +28,8 @@ public class FactionState : MonoBehaviour
     }
 
     [System.Serializable]
-    public class ResourceData
+    public partial class ResourceData
     {
-        [Header("基本資源")]
-        public int Wood;
-        public int Stone;
-        public int Water;
-
-        [Header("採掘資源")]
-        public int MagicOre;
-
-        [Header("精錬資源")]
-        public int Iron;
-
-        [Header("食料")]
-        public int Wheat;
-        public int Bread;
-
         [Header("人口")]
         public int Citizen;
     }
@@ -122,7 +108,8 @@ public class FactionState : MonoBehaviour
             default: throw new System.ArgumentOutOfRangeException(nameof(team));
         }
     }
-    public int GetAP(Team team) => GetAPData(team).Current;
+    public int GetAP(Team team) => Simultaneous?.Enabled == true && (team == Team.Player || team == Team.Enemy)
+        ? Simultaneous.AvailableAP(team) : GetAPData(team).Current;
     public void SetAP(Team team, int value)
     {
         var data = GetAPData(team);

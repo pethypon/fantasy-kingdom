@@ -7,6 +7,19 @@ using UnityEngine;
 /// </summary>
 public static class SpecialAbilitySystem
 {
+    static readonly List<Status> realtimeAllies = new List<Status>();
+    /// <summary>One actor's independently due passive interval; no faction turn or flag reset.</summary>
+    public static void ProcessRealtimePassive(Status actor, IReadOnlyList<Status> actors)
+    {
+        if (actor == null || !actor.IsAlive || actors == null) return;
+        var ability = actor.specialAbility;
+        if (ability != SpecialAbility.PurifyHalo && ability != SpecialAbility.FirstAid && ability != SpecialAbility.HolyReaction) return;
+        realtimeAllies.Clear();
+        foreach (var ally in actors) if (ally != null && ally.IsAlive && ally.team == actor.team) realtimeAllies.Add(ally);
+        if (ability == SpecialAbility.PurifyHalo) ProcessPurifyHalo(actor, realtimeAllies);
+        else if (ability == SpecialAbility.FirstAid) ProcessFirstAid(actor, realtimeAllies);
+        else ProcessHolyReaction(actor, realtimeAllies);
+    }
     // =====================================================================
     //  定数（GameConstants に追記分と連動）
     // =====================================================================
@@ -199,7 +212,11 @@ public static class SpecialAbilitySystem
 
         // 迎撃姿勢: 使用フラグを立てる
         if (target.specialAbility == SpecialAbility.InterceptPosture && !target.InterceptUsedThisTurn)
+        {
             target.InterceptUsedThisTurn = true;
+            if (SpecialSkillRuntime.IsRealtime(target))
+            { SpecialSkillRuntime.State(target).interceptReadyAtMs = SpecialSkillRuntime.RealtimeNowMs(target) + 30000; SpecialSkillRuntime.InvalidateRealtimeSchedule(); }
+        }
     }
 
     // =====================================================================
@@ -353,6 +370,8 @@ public static class SpecialAbilitySystem
         if (target.DebuffNullifiedThisTurn) return false;
 
         target.DebuffNullifiedThisTurn = true;
+        if (SpecialSkillRuntime.IsRealtime(target))
+        { SpecialSkillRuntime.State(target).debuffNullReadyAtMs = SpecialSkillRuntime.RealtimeNowMs(target) + 30000; SpecialSkillRuntime.InvalidateRealtimeSchedule(); }
         Debug.Log($"[SpecialAbility] 不滅の意志発動！ {target.kind} が状態異常を無効化");
         return true;
     }
@@ -528,7 +547,7 @@ public static class SpecialAbilitySystem
     }
 
     /// <summary>浄化光輪: 周囲1マスの味方1体の状態異常を1つ解除+守勢付与</summary>
-    private static void ProcessPurifyHalo(Status caster, Status[] units)
+    private static void ProcessPurifyHalo(Status caster, IReadOnlyList<Status> units)
     {
         Vector3Int cCell = GridHelper.ToGrid(caster.transform.position);
 
@@ -559,7 +578,7 @@ public static class SpecialAbilitySystem
     }
 
     /// <summary>応急処置: 周囲1マスに味方なしなら最大HP3%回復</summary>
-    private static void ProcessFirstAid(Status unit, Status[] units)
+    private static void ProcessFirstAid(Status unit, IReadOnlyList<Status> units)
     {
         Vector3Int uCell = GridHelper.ToGrid(unit.transform.position);
 
@@ -577,7 +596,7 @@ public static class SpecialAbilitySystem
     }
 
     /// <summary>聖域反応: 周囲1マスの味方で状態異常持ちのHP5%回復</summary>
-    private static void ProcessHolyReaction(Status caster, Status[] units)
+    private static void ProcessHolyReaction(Status caster, IReadOnlyList<Status> units)
     {
         Vector3Int cCell = GridHelper.ToGrid(caster.transform.position);
 

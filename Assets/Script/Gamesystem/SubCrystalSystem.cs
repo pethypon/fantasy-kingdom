@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>
 /// サブクリスタルシステム: サブクリスタルの設置・領地拡張・破壊時の処理を管理する。
 /// </summary>
-public class SubCrystalSystem : MonoBehaviour
+public partial class SubCrystalSystem : MonoBehaviour
 {
     // ---- サブクリスタル破壊報酬（ランダム） ----
     public enum RewardType { Bread, Wood, Stone, Iron }
@@ -34,6 +34,7 @@ public class SubCrystalSystem : MonoBehaviour
     /// <summary>毎ターン開始時に呼ばれ、返却待ちタイマーを進める</summary>
     public void TickPendingReturns(Team team)
     {
+        if(turnGenerator?.Simultaneous?.RealtimeV06==true)return;
         if (factionState == null)
         {
             Debug.LogWarning("[SubCrystalSystem] TickPendingReturns: factionState が null です");
@@ -141,7 +142,9 @@ public class SubCrystalSystem : MonoBehaviour
         // 5ターン後にサブクリスタル資源を返却（即時回復ではない）
         if (factionState != null)
         {
-            factionState.AddPendingReturn(ownerTeam, SubCrystalCooldownTurns);
+            if(turnGenerator?.Simultaneous?.RealtimeV06==true)
+                ScheduleRealtimeReturn(ownerTeam,subCrystal.GetComponent<Status>()?.ReflectionLifeId);
+            else factionState.AddPendingReturn(ownerTeam, SubCrystalCooldownTurns);
             { if (DevelopmentLog.IsEnabled(AILogLevel.Verbose)) DevelopmentLog.Log($"[SubCrystalSystem] サブクリスタル破壊: {ownerTeam} 領地縮小、{SubCrystalCooldownTurns}ターン後に返却 (PendingReturns={factionState.GetPendingReturnCount(ownerTeam)}, 現在の副晶={factionState.GetSubCrystals(ownerTeam)})"); }
         }
         else
@@ -202,6 +205,10 @@ public class SubCrystalSystem : MonoBehaviour
     public void DestroyBuilding(Status target)
     {
         if (target == null || !target.gameObject.activeSelf) return;
+        if(target.TryGetComponent<ConstructionSite>(out var site) && site.Progress!=null && !site.Progress.completed)
+            buildsystem?.NotifyConstructionRemoved(site);
+        if(turnGenerator?.Simultaneous?.RealtimeV06==true)
+            turnGenerator.Systems.EconomySystem?.FlushRealtimeActor(target,turnGenerator.Simultaneous.Elapsed);
 
         Vector3Int posInt = GridHelper.ToGrid(target.transform.position);
 

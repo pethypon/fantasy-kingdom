@@ -123,6 +123,7 @@ public sealed partial class GameDevelopmentStudioWindow
         if (GUILayout.Button("変更を保存")) SaveSettingTarget();
         EditorGUILayout.EndHorizontal();
         if (settingTarget == null) { EditorGUILayout.HelpBox("元に戻す操作により編集対象がなくなりました。設定を選び直してください。", MessageType.None); return; }
+        if(settingTarget is SimultaneousSettings simultaneous) DrawCombatProfiles(simultaneous);
         fieldSearch = EditorGUILayout.TextField("項目名を検索", fieldSearch);
         if (settingObject == null || settingObject.targetObject != settingTarget) settingObject = new SerializedObject(settingTarget);
         settingObject.Update();
@@ -141,6 +142,44 @@ public sealed partial class GameDevelopmentStudioWindow
         if (settingObject.ApplyModifiedProperties()) RefreshSettingsCaches();
         if (settingTarget is GameplayTuning)
             EditorGUILayout.HelpBox("スキル・自動反撃・反射は通常攻撃の回数に含みません。召喚直後の攻撃禁止は共通ルールとして維持します。", MessageType.None);
+    }
+    void DrawCombatProfiles(SimultaneousSettings rules)
+    {
+        EditorGUILayout.LabelField("戦闘バランスの比較",EditorStyles.boldLabel);
+        EditorGUILayout.HelpBox("変更は次の新規ゲームから反映されます。ロードは保存時の設定で再開します。Aは従来、B～Eはv0.3試験値です。P2は個別に有効化してください。",MessageType.None);
+        using(new EditorGUI.DisabledScope(EditorApplication.isPlaying))
+        {
+            EditorGUILayout.HelpBox("v0.6は移行中の試作です。時計・個別待機・建築・経済を試験できます。全機能の受入完了までは既定へ切り替えません。",MessageType.Warning);
+            if(GUILayout.Button("v0.6：完全リアルタイム移行の試作設定"))
+            {
+                Undo.RecordObject(rules,"v0.6試作設定を適用");rules.ApplyV06();
+                EditorUtility.SetDirty(rules);
+            }
+            EditorGUILayout.BeginHorizontal();
+            ProfileButton(rules,"A：v0.2",0);
+            ProfileButton(rules,"B：周期・AP3",1);
+            ProfileButton(rules,"C：+攻撃予告",2);
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal();
+            ProfileButton(rules,"D：+召喚2倍・3秒",3);
+            ProfileButton(rules,"E：+回復・魂・部隊",4);
+            EditorGUILayout.EndHorizontal();
+        }
+    }
+    void ProfileButton(SimultaneousSettings rules,string title,int variant)
+    {
+        if(!GUILayout.Button(title))return;
+        Undo.RecordObject(rules,"戦闘比較プロファイルを適用");
+        if(variant==0)rules.ApplyV02();
+        else if(variant==4)rules.ApplyV03P1();
+        else
+        {
+            rules.ApplyV03P0();
+            if(variant==1)rules.normalAttackWindupSeconds=0;
+            if(variant<=2){rules.summonPolicy=SimultaneousSummonPolicy.Cooldown;rules.summonAttackLockSeconds=15;}
+        }
+        rules.Sanitize();EditorUtility.SetDirty(rules);settingObject=null;
+        notice="比較設定を適用しました。保存後に新規ゲームを開始してください。";
     }
     void SaveSettingTarget()
     {

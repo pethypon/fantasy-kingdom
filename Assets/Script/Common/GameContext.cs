@@ -18,6 +18,9 @@ public class GameContext
     // ================================================================
     public int Turn { get; set; }
     public bool ResumeSavedPlayerTurn { get; set; }
+    public bool PreserveLegacySave { get; set; }
+    public bool EstimatedRealtimeClock { get; set; }
+    public int MigratedFromVersion { get; set; }
 
     // ================================================================
     //  カメラ

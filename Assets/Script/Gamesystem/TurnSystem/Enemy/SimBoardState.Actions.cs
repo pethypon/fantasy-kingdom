@@ -9,32 +9,44 @@ public partial class SimBoardState
     /// <summary>行動を適用して盤面を変更する。成功ならtrue。</summary>
     public bool ApplyAction(SimAction action)
     {
+        if (action == null || action.APCost < 0 || GetAP(action.ActorTeam) < action.APCost) return false;
+        if (Simultaneous && (SimulationTimeLimitReached || FactionActionCooldown(action.ActorTeam) > 1e-7)) return false;
+        bool success;
         switch (action.Type)
         {
-            case SimActionType.Move:     return ApplyMove(action);
-            case SimActionType.Attack:   return ApplyAttack(action);
-            case SimActionType.Build:    return ApplyBuild(action);
-            case SimActionType.Summon:   return ApplySummon(action);
-            case SimActionType.SkillUse: return ApplySkill(action);
-            case SimActionType.Wait:     return true;
+            case SimActionType.Move:     success = ApplyMove(action); break;
+            case SimActionType.Attack:   success = Simultaneous ? QueueSimulationAttack(action) : ApplyAttack(action); break;
+            case SimActionType.Build:    success = ApplyBuild(action); break;
+            case SimActionType.Summon:   success = ApplySummon(action); break;
+            case SimActionType.SkillUse: success = ApplySkill(action); break;
+            case SimActionType.Wait:     if (Simultaneous) AdvanceSimulationTime(ReactionSeconds); return true;
             default: return false;
         }
+        if (success && Simultaneous)
+        {
+            if (action.ActorTeam == Team.Enemy) EnemyActionCooldown = ReactionSeconds; else PlayerActionCooldown = ReactionSeconds;
+            var actor = GetUnit(action.UnitId);
+            if (actor != null && (action.Type == SimActionType.Move || action.Type == SimActionType.SkillUse)) actor.ActionCooldown = UnitActionSeconds;
+            ReconcileSimulationReservations();
+        }
+        return success;
     }
 
     bool ApplyMove(SimAction action)
     {
         var unit = GetUnit(action.UnitId);
-        if (unit == null || !unit.IsAlive) return false;
+        if (unit == null || !unit.IsAlive || !CanMoveNow(unit)) return false;
         if (unit.IsStunned || unit.IsMovementBlocked) return false;
-        if (unit.ActionProfile != null && (!MovePatterns.CanMove(unit, unit.Direction,
+        if (!MovePatterns.CanMove(unit, unit.Direction,
             action.TargetPos.x - unit.Position.x, action.TargetPos.z - unit.Position.z)
-            || !MapTiles.Contains(action.TargetPos) || !CanTraverse(unit.Position, action.TargetPos))) return false;
+            || !MapTiles.Contains(action.TargetPos) || !CanTraverse(unit.Position, action.TargetPos)) return false;
         if (IsOccupied(action.TargetPos)) return false;
 
         _occupiedCells.Remove(unit.Position);
         unit.Position = action.TargetPos;
         unit.CapturedVisionCells = null;
         _occupiedCells.Add(unit.Position);
+        if(CompleteRealtime) {unit.MoveCooldown=unit.Timing.MoveCooldownSeconds; unit.PostMoveAttackDelay=unit.Timing.PostMoveAttackDelaySeconds;}
         AddActionFatigue(unit);
 
         ConsumeAP(action.ActorTeam, action.APCost);
@@ -47,7 +59,7 @@ public partial class SimBoardState
         var target = GetUnit(action.TargetUnitId);
         if (attacker == null || target == null || !attacker.IsAlive || !target.IsAlive)
             return false;
-        if (attacker.IsStunned || attacker.SummonAttackLocked || !Simultaneous && attacker.Type == Type.Unit && attacker.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return false;
+        if (!CanActNow(attacker) || attacker.IsStunned || attacker.SummonAttackLocked || !Simultaneous && attacker.Type == Type.Unit && attacker.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return false;
         attacker.SimulationRound = target.SimulationRound = TurnCount;
         if (attacker.ActionProfile != null && (!AttackPatterns.CanAttack(attacker, attacker.Direction,
             target.Position.x - attacker.Position.x, target.Position.z - attacker.Position.z)
@@ -113,9 +125,25 @@ public partial class SimBoardState
         int newId = NextUnitId();
         var newUnit = CreateSimUnitFromKind(action.SummonKind, action.ActorTeam, action.TargetPos, newId);
         newUnit.SummonAttackLocked = true;
+        if (Simultaneous)
+        {
+            newUnit.SummonAttackRemaining = SummonLockSeconds;
+            foreach (var exemplar in Units)
+                if(exemplar.Team==action.ActorTeam && exemplar.TimedRecovery)
+                {
+                    newUnit.TimedRecovery=true;newUnit.HPQuietSeconds=exemplar.HPQuietSeconds;newUnit.BarrierQuietSeconds=exemplar.BarrierQuietSeconds;
+                    newUnit.ResetTimedRecovery();break;
+                }
+        }
         if (action.ActorTeam == Team.Enemy) EnemySummons++; else PlayerSummons++;
         if (Simultaneous)
-        { if (action.ActorTeam == Team.Enemy) EnemyAvailableSummons--; else PlayerAvailableSummons--; }
+        {
+            if (SummonAPMultiplier == 1)
+            {
+                if (action.ActorTeam == Team.Enemy) { EnemyAvailableSummons = 0; EnemySummonCooldown = SummonCooldownSeconds; }
+                else { PlayerAvailableSummons = 0; PlayerSummonCooldown = SummonCooldownSeconds; }
+            }
+        }
         Units.Add(newUnit);
         _occupiedCells.Add(action.TargetPos);
 
@@ -126,13 +154,14 @@ public partial class SimBoardState
     bool ApplySkill(SimAction action)
     {
         var unit = GetUnit(action.UnitId);
-        if (unit == null || !unit.IsAlive) return false;
+        if (unit == null || !unit.IsAlive || !CanActNow(unit)) return false;
         if (unit.IsStunned || !AttackPatterns.CanUseSkills(unit)) return false;
 
         if (!SkillData.Table.TryGetValue(action.SkillId, out var skill)
-            || unit.SummonAttackLocked && SummonTurnRules.IsAttackSkill(skill))
+            || SummonTurnRules.IsAttackSkill(skill) && (unit.SummonAttackLocked || !HostilePreparationReady(unit)))
             return false;
 
+        if (Simultaneous && SummonTurnRules.IsAttackSkill(skill)) unit.ResetTimedRecovery();
         if (action.TargetUnitId >= 0)
         {
             var target = GetUnit(action.TargetUnitId);
@@ -154,7 +183,8 @@ public partial class SimBoardState
                         if (!target.HasDebuff(skill.InflictDebuff))
                         {
                             int dur = GetDefaultDebuffDuration(skill.InflictDebuff);
-                            target.Effects.Add(new SimEffect(skill.InflictDebuff, dur));
+                            var effect=new SimEffect(skill.InflictDebuff,dur);
+                            target.Effects.Add(CompleteRealtime?TimedEffect(effect):effect);
                             target.CapturedVisionCells = null;
                         }
                     }
@@ -181,7 +211,8 @@ public partial class SimBoardState
                     if (!buffTarget.HasBuff(skill.GrantBuff))
                     {
                         int dur = skill.GrantBuff == BuffType.Haste ? 0 : 1;
-                        buffTarget.Effects.Add(new SimEffect(skill.GrantBuff, dur));
+                        var effect=new SimEffect(skill.GrantBuff,dur);
+                        buffTarget.Effects.Add(CompleteRealtime?TimedEffect(effect):effect);
                         buffTarget.CapturedVisionCells = null;
                     }
                 }

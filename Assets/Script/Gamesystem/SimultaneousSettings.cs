@@ -7,6 +7,26 @@ public enum SimultaneousSummonPolicy { [InspectorName("15秒の共通待機")] C
 public sealed class SimultaneousSettings : ScriptableObject
 {
     public const string ResourcePath = "GameContent/SimultaneousSettings";
+    [InspectorName("戦闘プロファイル版（2/3=移行前、6=移行試作）")] public int combatVersion = 2;
+    [InspectorName("通常攻撃の基本AP"), Range(1,60)] public int normalAttackBaseAP = 3;
+    [InspectorName("通常攻撃の開始間隔（秒）"), Min(.4f)] public float normalAttackCycleSeconds = 1.2f;
+    [InspectorName("通常攻撃の予備動作（秒）"), Min(0)] public float normalAttackWindupSeconds = .6f;
+    [InspectorName("駒ごとに疲労回復を計時")] public bool individualFatigue;
+    [InspectorName("非戦闘時の回復")] public bool nonCombatRecovery;
+    [InspectorName("HP回復までの非戦闘時間")] public float hpQuietSeconds = 20;
+    [InspectorName("HP回復周期")] public float hpHealIntervalSeconds = 10;
+    [InspectorName("HP回復割合")] public float hpHealPercent = .1f;
+    [InspectorName("バリア回復までの非戦闘時間")] public float barrierQuietSeconds = 15;
+    [InspectorName("バリア回復周期")] public float barrierHealIntervalSeconds = 10;
+    [InspectorName("バリア回復割合")] public float barrierHealPercent = .2f;
+    [InspectorName("受動魂の供給")] public bool passiveSouls;
+    [InspectorName("受動魂の間隔")] public float passiveSoulIntervalSeconds = 90;
+    [InspectorName("受動魂の量")] public int passiveSoulAmount = 1;
+    [InspectorName("退路に残すAPの目安")] public int retreatReserveAP = 6;
+    [InspectorName("複数選択・グループ")] public bool groupsEnabled;
+    [InspectorName("部隊呼出にAltキーを使う（攻撃1・スキル2を維持）")] public bool groupRecallWithAlt = true;
+    [InspectorName("グループ移動（比較試験）")] public bool groupMovement;
+    [InspectorName("5秒生産（比較試験・30秒ラウンド専用）")] public bool fractionalProduction;
     [InspectorName("同時行動制を既定にする")] public bool enabled = true;
     [InspectorName("共通ラウンド（秒）"), Min(1)] public float roundSeconds = 30;
     [InspectorName("AI陣営の行動間隔（秒）"), Min(.05f)] public float aiActionIntervalSeconds = .75f;
@@ -44,6 +64,16 @@ public sealed class SimultaneousSettings : ScriptableObject
     }
     public void Sanitize()
     {
+        combatVersion = combatVersion >= 6 ? 6 : combatVersion >= 3 ? 3 : 2;
+        normalAttackBaseAP = Mathf.Clamp(normalAttackBaseAP,1,60);
+        normalAttackCycleSeconds = Safe(normalAttackCycleSeconds,1.2f,.4f,60);
+        normalAttackWindupSeconds = Safe(normalAttackWindupSeconds,.6f,0,normalAttackCycleSeconds);
+        hpQuietSeconds=Safe(hpQuietSeconds,20,.1f,3600); hpHealIntervalSeconds=Safe(hpHealIntervalSeconds,10,.1f,3600);
+        hpHealPercent=Safe(hpHealPercent,.1f,0,1);
+        barrierQuietSeconds=Safe(barrierQuietSeconds,15,.1f,3600); barrierHealIntervalSeconds=Safe(barrierHealIntervalSeconds,10,.1f,3600);
+        barrierHealPercent=Safe(barrierHealPercent,.2f,0,1);
+        passiveSoulIntervalSeconds=Safe(passiveSoulIntervalSeconds,90,1,3600); passiveSoulAmount=Mathf.Clamp(passiveSoulAmount,0,1000);
+        retreatReserveAP=Mathf.Clamp(retreatReserveAP,0,60);
         roundSeconds = Safe(roundSeconds,30,1,3600);
         aiActionIntervalSeconds = Safe(aiActionIntervalSeconds,.75f,.05f,60);
         aiReactionDelaySeconds = Safe(aiReactionDelaySeconds,.75f,.05f,60);
@@ -61,7 +91,12 @@ public sealed class SimultaneousSettings : ScriptableObject
     }
     static float Safe(float value,float fallbackValue,float minimum,float maximum)
         => float.IsNaN(value) || float.IsInfinity(value) ? fallbackValue : Mathf.Clamp(value,minimum,maximum);
-    public bool Valid => Finite(roundSeconds,1,3600) && Finite(aiActionIntervalSeconds,.05f,60)
+    public bool Valid => (combatVersion == 2 || combatVersion == 3 || combatVersion == 6) && normalAttackBaseAP >= 1 && normalAttackBaseAP <= 60
+        && Finite(normalAttackCycleSeconds,.4f,60) && Finite(normalAttackWindupSeconds,0,normalAttackCycleSeconds)
+        && Finite(hpQuietSeconds,.1f,3600) && Finite(hpHealIntervalSeconds,.1f,3600) && Finite(hpHealPercent,0,1)
+        && Finite(barrierQuietSeconds,.1f,3600) && Finite(barrierHealIntervalSeconds,.1f,3600) && Finite(barrierHealPercent,0,1)
+        && Finite(passiveSoulIntervalSeconds,1,3600) && passiveSoulAmount >= 0 && passiveSoulAmount <= 1000
+        && Finite(roundSeconds,1,3600) && Finite(aiActionIntervalSeconds,.05f,60)
         && Finite(aiReactionDelaySeconds,.05f,60) && Finite(unitActionIntervalSeconds,.05f,60)
         && Finite(aiDecisionTickSeconds,.05f,60) && Finite(aiTacticalTickSeconds,.05f,120)
         && Finite(aiStrategicTickSeconds,.05f,120) && Finite(aiEconomyTickSeconds,.05f,300)
@@ -69,6 +104,26 @@ public sealed class SimultaneousSettings : ScriptableObject
         && fatigueMaximum >= 1 && fatigueMaximum <= 10 && Finite(fatigueRecoverySeconds,.1f,300)
         && Finite(summonCooldownSeconds,.1f,300) && Finite(summonAttackLockSeconds,.1f,300) && System.Enum.IsDefined(typeof(SimultaneousSummonPolicy),summonPolicy);
     static bool Finite(float value,float minimum,float maximum) => !float.IsNaN(value) && !float.IsInfinity(value) && value >= minimum && value <= maximum;
+    public void ApplyV02()
+    {
+        combatVersion=2; individualFatigue=false; nonCombatRecovery=false; passiveSouls=false;
+        groupsEnabled=false; groupMovement=false; fractionalProduction=false;
+        summonPolicy=SimultaneousSummonPolicy.Cooldown; summonAttackLockSeconds=15;
+    }
+    public void ApplyV03P0()
+    {
+        ApplyV02(); combatVersion=3; normalAttackBaseAP=3; normalAttackCycleSeconds=1.2f; normalAttackWindupSeconds=.6f;
+        individualFatigue=true; summonPolicy=SimultaneousSummonPolicy.DoubleAPUnlimited; summonAttackLockSeconds=3;
+    }
+    public void ApplyV03P1() { ApplyV03P0(); nonCombatRecovery=true; passiveSouls=true; groupsEnabled=true; }
+    // The compatibility presets above are retained during migration tests only. They are not a v0.6 product mode.
+    public void ApplyV06()
+    {
+        ApplyV03P1(); combatVersion=6; enabled=true; fractionalProduction=false;
+        groupsEnabled=true; groupMovement=true;
+        unitActionIntervalSeconds=.4f; apPerSecond=2; fatigueMaximum=3; fatigueRecoverySeconds=5;
+        summonPolicy=SimultaneousSummonPolicy.DoubleAPUnlimited; summonAttackLockSeconds=3;
+    }
     void OnValidate() => Sanitize();
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] static void Reset() { cached = null; }
 }

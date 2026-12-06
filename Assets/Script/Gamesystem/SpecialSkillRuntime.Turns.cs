@@ -125,6 +125,7 @@ public static partial class SpecialSkillRuntime
     static void ClearBomb(SpecialState state)
     {
         state.bombCasterId = null;
+        state.bombDueAtMs = 0;
         state.bombDueRound = 0;
         state.bombRadius = -1;
         state.bombMask = SpecialFactionMask.Unconfigured;
@@ -202,7 +203,8 @@ public static partial class SpecialSkillRuntime
     {
         var state = State(crossbow);
         if (state == null || string.IsNullOrEmpty(state.stakeAId)) return 0;
-        int elapsed = Mathf.Max(1, state.ownerTurn - state.stakeAAppliedTurn + 1);
+        int elapsed = IsRealtime(crossbow) ? (int)System.Math.Max(1, (RealtimeNowMs(crossbow) - state.stakeAAppliedAtMs) / 30000 + 1)
+            : Mathf.Max(1, state.ownerTurn - state.stakeAAppliedTurn + 1);
         return SpecialSkillDefinition.StakeMultiplier(elapsed);
     }
 
@@ -216,7 +218,7 @@ public static partial class SpecialSkillRuntime
             || d.lightningFactionMask == 0) return false;
         var state = State(caster);
         if (string.IsNullOrEmpty(state.stakeAId) || string.IsNullOrEmpty(state.stakeBId)
-            || StakeExpired(state.ownerTurn, state.stakeAAppliedTurn) || StakeExpired(state.ownerTurn, state.stakeBAppliedTurn)) return false;
+            || StakeExpired(caster, state.stakeAAppliedTurn, state.stakeAAppliedAtMs) || StakeExpired(caster, state.stakeBAppliedTurn, state.stakeBAppliedAtMs)) return false;
         a = ObservedActor(state.stakeAId, actors); b = ObservedActor(state.stakeBId, actors);
         if (a == null || b == null || a == b) return false;
         multiplier = LightningMultiplier(caster);
@@ -230,16 +232,18 @@ public static partial class SpecialSkillRuntime
         return null;
     }
 
-    static bool StakeExpired(int ownerTurn, int applied) => ownerTurn - applied >= SpecialSkillDefinition.StakeLifetime;
+    static bool StakeExpired(Status actor, int applied, long appliedMs)
+        => IsRealtime(actor) ? RealtimeNowMs(actor) - appliedMs >= SpecialSkillDefinition.StakeLifetime * 30000L
+            : State(actor).ownerTurn - applied >= SpecialSkillDefinition.StakeLifetime;
 
     static void PruneStakes(Status caster)
     {
         var state = State(caster);
         bool hadA = !string.IsNullOrEmpty(state.stakeAId), hadB = !string.IsNullOrEmpty(state.stakeBId);
         if (!string.IsNullOrEmpty(state.stakeAId)
-            && (StakeExpired(state.ownerTurn, state.stakeAAppliedTurn) || FindActor(state.stakeAId) == null)) state.stakeAId = null;
+            && (StakeExpired(caster, state.stakeAAppliedTurn, state.stakeAAppliedAtMs) || FindActor(state.stakeAId) == null)) state.stakeAId = null;
         if (!string.IsNullOrEmpty(state.stakeBId)
-            && (StakeExpired(state.ownerTurn, state.stakeBAppliedTurn) || FindActor(state.stakeBId) == null)) state.stakeBId = null;
+            && (StakeExpired(caster, state.stakeBAppliedTurn, state.stakeBAppliedAtMs) || FindActor(state.stakeBId) == null)) state.stakeBId = null;
         if (hadA && string.IsNullOrEmpty(state.stakeAId) || hadB && string.IsNullOrEmpty(state.stakeBId))
             CombatRuleTelemetry.Record("crossbow_stake_expire", caster);
         if (string.IsNullOrEmpty(state.stakeAId) && !string.IsNullOrEmpty(state.stakeBId))
@@ -247,6 +251,7 @@ public static partial class SpecialSkillRuntime
             CombatRuleTelemetry.Record("crossbow_stake_promote", caster);
             state.stakeAId = state.stakeBId;
             state.stakeAAppliedTurn = state.stakeBAppliedTurn;
+            state.stakeAAppliedAtMs = state.stakeBAppliedAtMs;
             state.stakeBId = null;
         }
     }

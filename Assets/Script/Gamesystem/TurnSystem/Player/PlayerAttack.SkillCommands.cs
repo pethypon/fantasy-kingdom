@@ -115,7 +115,7 @@ public partial class PlayerAttack
                 foreach (var ally in allies) StatusEffectSystem.ApplyBuff(ally, BuffType.Offensive);
             else systems.SkillSystem.ExecuteAreaSupportSkill(caster, skill, allies);
         }
-        if (systems.TurnGenerator.Simultaneous?.Enabled == true) caster.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill);
+        if (systems.TurnGenerator.Simultaneous?.Enabled == true) { caster.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill); if(systems.TurnGenerator.Simultaneous.RealtimeV06) SpecialSkillRuntime.MarkLegacySkillConsumed(caster,caster.SkillCooldown); }
         RestoreSkillSelection(caster, systems, move);
         return true;
     }

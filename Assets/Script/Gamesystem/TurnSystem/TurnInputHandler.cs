@@ -99,10 +99,11 @@ public class TurnInputHandler : MonoBehaviour
         ctx.LeftClickDown = !blocked && !PointerOverUI && gameaction.GamePlay.LeftClick.WasPressedThisFrame();
         ctx.RightClickDown = !blocked && (command == GameContext.UICommand.Cancel || gameaction.GamePlay.RightClick.WasPressedThisFrame());
         ctx.TurnEndDown = !blocked && (command == GameContext.UICommand.EndTurn || gameaction.GamePlay.TurnEnd.WasPressedThisFrame());
-        ctx.SelectNormalDown = !blocked && (command == GameContext.UICommand.Attack || gameaction.GamePlay.SelectNormal.WasPressedThisFrame());
+        bool groupChord = !blocked && SimultaneousSelectionGroups.RouteHotkeys(_turn);
+        ctx.SelectNormalDown = !blocked && !groupChord && (command == GameContext.UICommand.Attack || gameaction.GamePlay.SelectNormal.WasPressedThisFrame());
         bool typing = IsTypingInField();
         bool skillKeyDown = gameaction.GamePlay.SelectSkill.WasPressedThisFrame();
-        ctx.SelectSkillDown = !blocked && !typing && (command == GameContext.UICommand.Skill || skillKeyDown);
+        ctx.SelectSkillDown = !blocked && !typing && !groupChord && (command == GameContext.UICommand.Skill || skillKeyDown);
         if (ctx.SelectSkillDown && command != GameContext.UICommand.Skill && skillKeyDown
             && _turn.Systems.UnitPanelUI != null && _turn.Systems.UnitPanelUI.TryOpenSpecialShortcut())
             ctx.SelectSkillDown = false; // The physical 2 key is handled once; explicit ordinary-skill buttons retain their command.

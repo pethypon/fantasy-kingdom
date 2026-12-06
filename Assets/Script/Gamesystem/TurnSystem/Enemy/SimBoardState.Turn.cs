@@ -13,6 +13,9 @@ public partial class SimBoardState
 {
     public void SimulateTurnTransition(Team nextTeam)
     {
+        // Real-time searches must never mint AP, clear fatigue or tick round abilities.
+        // The first common boundary is a conservative static-evaluation leaf.
+        if (Simultaneous) { AdvanceSimulationTime(ReactionSeconds); return; }
         var outgoingTeam = nextTeam == Team.Enemy ? Team.Player : Team.Enemy;
         ProcessCrystalCounterAtTurnEnd(outgoingTeam, TurnCount);
         if (IsTerminal()) return;

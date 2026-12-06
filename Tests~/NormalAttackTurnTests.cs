@@ -59,7 +59,7 @@ public static class NormalAttackTurnTests
     {
         var actor = new SimUnit { Id = 1, Kind = Kind.Knight, Type = Type.Unit, Team = Team.Enemy, HP = 100, MaxHP = 100, ATK = 10, Position = new Vector3Int(2,0,2) };
         var target = new SimUnit { Id = 2, Kind = Kind.Knight, Type = Type.Unit, Team = Team.Player, HP = 1000, MaxHP = 1000, Position = new Vector3Int(2,0,3) };
-        var board = new SimBoardState { Units = new List<SimUnit> { actor, target }, EnemyAP = 60, PlayerAP = 60,
+        var board = new SimBoardState { Units = new List<SimUnit> { actor, target }, EnemyAP = 60, PlayerAP = 60, EnemyAPReset = 60, PlayerAPReset = 60,
             MapTiles = new HashSet<Vector3Int>(), EnemyCrystalPos = Vector3Int.zero, PlayerCrystalPos = new Vector3Int(7,0,7),
             EnemyBuildingCounts = new Dictionary<FacilityKind,int>(), PlayerBuildingCounts = new Dictionary<FacilityKind,int>() };
         for (int x=0;x<8;x++) for(int z=0;z<8;z++) board.MapTiles.Add(new Vector3Int(x,0,z)); board.RebuildOccupied();

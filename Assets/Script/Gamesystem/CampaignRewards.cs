@@ -28,15 +28,19 @@ public sealed class CampaignRewardSettings
 public sealed class CampaignRewardAccount
 {
     public int souls, lastOfferRound, attackStacks, healStacks, attackUntil, healUntil;
+    public int lastOfferSequence;
+    public double attackExpiresAt,healExpiresAt;
     public CampaignRewardKind[] pending = Array.Empty<CampaignRewardKind>();
 
-    internal bool Valid(CampaignRewardSettings settings, int round)
+    internal bool Valid(CampaignRewardSettings settings, int round, bool realtime = false)
     {
-        if (souls < 0 || souls > settings.soulCap || lastOfferRound < 0 || lastOfferRound > round ||
+        if (souls < 0 || souls > settings.soulCap || lastOfferRound < 0 || !realtime && lastOfferRound > round ||
             lastOfferRound % 5 != 0 || attackStacks < 0 || attackStacks > settings.stacks || healStacks < 0 ||
-            healStacks > settings.stacks || attackUntil < 0 || healUntil < 0 || pending == null) return false;
+            healStacks > settings.stacks || attackUntil < 0 || healUntil < 0 || pending == null
+            || lastOfferSequence<0 || double.IsNaN(attackExpiresAt) || double.IsInfinity(attackExpiresAt) || attackExpiresAt<0
+            || double.IsNaN(healExpiresAt) || double.IsInfinity(healExpiresAt) || healExpiresAt<0) return false;
         if (pending.Length == 0) return true;
-        if (pending.Length != 3 || lastOfferRound == 0 || lastOfferRound != round) return false;
+        if (pending.Length != 3 || (realtime?lastOfferSequence==0:lastOfferRound == 0 || lastOfferRound != round)) return false;
         for (int i = 0; i < pending.Length; i++)
         {
             if ((uint)pending[i] > (uint)CampaignRewardKind.Wheat) return false;
@@ -50,6 +54,7 @@ public sealed class CampaignRewardAccount
 [Serializable]
 public sealed class CampaignRewards
 {
+    public bool realtime;
     public CampaignRewardSettings settings;
     public CampaignRewardAccount player, enemy;
 
@@ -64,9 +69,16 @@ public sealed class CampaignRewards
     }
 
     public bool Valid(int round) => settings != null && settings.Valid && player != null && enemy != null
-        && player.Valid(settings, round) && enemy.Valid(settings, round);
+        && player.Valid(settings, round,realtime) && enemy.Valid(settings, round,realtime);
 
     public CampaignRewardAccount Account(Team team) => team == Team.Player ? player : team == Team.Enemy ? enemy : null;
+    /// <summary>Public, symmetric non-kill supply; cap and account rules are shared with reward choices.</summary>
+    public void GrantSouls(Team team, int amount)
+    {
+        var account = Account(team);
+        if (account != null && settings != null && amount > 0)
+            account.souls = (int)Math.Min(settings.soulCap, (long)account.souls + amount);
+    }
     public int Cost(UnitData data) => RecruitmentCost(data == null ? Kind.None : data.kind, data?.soulCostOverride ?? 0, settings.summonCost);
 
     public static int RecruitmentCost(Kind kind, int authoredCost, int standardCost)
@@ -124,28 +136,73 @@ public sealed class CampaignRewards
             case CampaignRewardKind.Healing: side.healStacks = Math.Min(settings.stacks, side.healStacks + 1); side.healUntil = expiry; break;
             default:
                 var nation = factions.GetNation(team);
-                ref int stock = ref Stock(nation.Resources, kind);
+                int stock = Stock(nation.Resources, kind);
                 int cap = EconomySystem.IsResourceCapacityEnforced(nation.ResourceCapacity) ? factions.GetResourceCap(team) : int.MaxValue;
-                stock = Math.Max(stock, (int)Math.Min(cap, (long)stock + settings.resourceReward));
+                SetStock(nation.Resources,kind,Math.Max(stock, (int)Math.Min(cap, (long)stock + settings.resourceReward)));
                 break;
         }
         side.pending = Array.Empty<CampaignRewardKind>();
         return true;
     }
 
-    static ref int Stock(FactionState.ResourceData resources, CampaignRewardKind kind)
+    static int Stock(FactionState.ResourceData resources, CampaignRewardKind kind)
     {
         switch (kind)
         {
-            case CampaignRewardKind.Wood: return ref resources.Wood;
-            case CampaignRewardKind.Stone: return ref resources.Stone;
-            case CampaignRewardKind.Water: return ref resources.Water;
-            case CampaignRewardKind.Bread: return ref resources.Bread;
-            case CampaignRewardKind.Iron: return ref resources.Iron;
-            case CampaignRewardKind.MagicOre: return ref resources.MagicOre;
-            case CampaignRewardKind.Wheat: return ref resources.Wheat;
+            case CampaignRewardKind.Wood: return resources.Wood;
+            case CampaignRewardKind.Stone: return resources.Stone;
+            case CampaignRewardKind.Water: return resources.Water;
+            case CampaignRewardKind.Bread: return resources.Bread;
+            case CampaignRewardKind.Iron: return resources.Iron;
+            case CampaignRewardKind.MagicOre: return resources.MagicOre;
+            case CampaignRewardKind.Wheat: return resources.Wheat;
             default: throw new ArgumentOutOfRangeException(nameof(kind));
         }
+    }
+    static void SetStock(FactionState.ResourceData resources,CampaignRewardKind kind,int value)
+    {
+        switch(kind)
+        {
+            case CampaignRewardKind.Wood:resources.Wood=value;break;
+            case CampaignRewardKind.Stone:resources.Stone=value;break;
+            case CampaignRewardKind.Water:resources.Water=value;break;
+            case CampaignRewardKind.Bread:resources.Bread=value;break;
+            case CampaignRewardKind.Iron:resources.Iron=value;break;
+            case CampaignRewardKind.MagicOre:resources.MagicOre=value;break;
+            case CampaignRewardKind.Wheat:resources.Wheat=value;break;
+            default:throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+    }
+    public bool PrepareRealtime(Team team,int sequence,double now,int seed)
+    {
+        realtime=true; var side=Account(team);
+        if(side==null || sequence<1 || sequence<side.lastOfferSequence) return false;
+        ExpireRealtime(now);
+        if(side.lastOfferSequence==sequence) return side.pending.Length==3;
+        // Reuse the established seeded offer distribution, never a global round counter.
+        int oldAttack=side.attackStacks,oldHeal=side.healStacks;
+        side.lastOfferRound=0;
+        bool prepared=Prepare(team,checked(sequence*5),seed);
+        side.attackStacks=oldAttack;side.healStacks=oldHeal;
+        side.lastOfferSequence=sequence;return prepared;
+    }
+    public bool ClaimRealtime(FactionState factions,Team team,int sequence,double now,int index)
+    {
+        var side=Account(team);
+        if(side==null || sequence!=side.lastOfferSequence || (uint)index>=side.pending.Length) return false;
+        var kind=side.pending[index];
+        bool claimed=Claim(factions,team,side.lastOfferRound,index);
+        if(claimed && kind==CampaignRewardKind.Attack) side.attackExpiresAt=Math.Max(side.attackExpiresAt,now+settings.duration*30d);
+        if(claimed && kind==CampaignRewardKind.Healing) side.healExpiresAt=Math.Max(side.healExpiresAt,now+settings.duration*30d);
+        return claimed;
+    }
+    public void ExpireRealtime(double now)
+    {
+        if(!realtime) return;
+        if(player.attackExpiresAt<=now) player.attackStacks=0;
+        if(enemy.attackExpiresAt<=now) enemy.attackStacks=0;
+        if(player.healExpiresAt<=now) player.healStacks=0;
+        if(enemy.healExpiresAt<=now) enemy.healStacks=0;
     }
 
     public int Choose(GameSystems systems, Team team)

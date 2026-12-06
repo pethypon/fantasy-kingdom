@@ -57,8 +57,13 @@ public partial class SimBoardState
     int QuoteFatigue(int fatigue) => Simultaneous ? Mathf.Clamp(fatigue,0,FatigueMaximum) : Mathf.Max(0,fatigue);
     void AddActionFatigue(SimUnit unit)
     {
+        bool startClock = unit.Fatigue == 0;
         unit.Fatigue = (int)System.Math.Min(int.MaxValue,(long)unit.Fatigue+1+GameConstants.GetExtraFatiguePerAction(unit.Kind));
-        if (Simultaneous) unit.Fatigue = Mathf.Min(FatigueMaximum,unit.Fatigue);
+        if (Simultaneous)
+        {
+            unit.Fatigue = Mathf.Min(FatigueMaximum,unit.Fatigue);
+            if (startClock && unit.Fatigue > 0) unit.FatigueRecovery = IndividualFatigue ? FatigueRecoverySeconds : FatigueRecoverySeconds-GlobalFatigueFraction;
+        }
     }
     internal CampaignRewards.ArmyBonus ownArmyBonus;
     int defeatSouls, soulCap;
@@ -173,7 +178,8 @@ public partial class SimBoardState
             state.RecruitmentDefinitions = new Dictionary<Kind, SimRecruitmentDefinition>(unitSet.UnitDataMap.Count);
             foreach (var pair in unitSet.UnitDataMap)
                 if (pair.Value != null && pair.Value.IsValidForAuthoring)
-                    state.RecruitmentDefinitions[pair.Key] = new SimRecruitmentDefinition(pair.Value);
+                    state.RecruitmentDefinitions[pair.Key] = new SimRecruitmentDefinition(pair.Value,
+                        runtime?.Settings.combatVersion>=6 ? runtime.UnitTiming(pair.Value) : (RealtimeUnitTiming?)null);
             // Captured once and shared by clones; enum order keeps equivalent snapshots deterministic.
             var recruitmentKinds = new List<Kind>();
             foreach (var kind in UnitRoster.SummonableKinds)
@@ -211,7 +217,7 @@ public partial class SimBoardState
         foreach (var u in realBoard.AliveEnemyUnits)
         {
             if (u == null || !u.gameObject.activeInHierarchy) continue;
-            state.Units.Add(CaptureObservedUnit(u, idCounter++, state.ToSimulationTeam(u.team),state.TurnCount,realBoard));
+            state.Units.Add(CaptureObservedUnit(u, idCounter++, state.ToSimulationTeam(u.team),state.TurnCount,realBoard,state.Simultaneous));
             capturedActors.Add(u);
         }
 
@@ -219,7 +225,7 @@ public partial class SimBoardState
         foreach (var u in realBoard.AlivePlayerUnits)
         {
             if (u == null || !u.gameObject.activeInHierarchy) continue;
-            state.Units.Add(CaptureObservedUnit(u, idCounter++, state.ToSimulationTeam(u.team),state.TurnCount,realBoard));
+            state.Units.Add(CaptureObservedUnit(u, idCounter++, state.ToSimulationTeam(u.team),state.TurnCount,realBoard,state.Simultaneous));
             capturedActors.Add(u);
         }
 
@@ -237,13 +243,14 @@ public partial class SimBoardState
 
         var pCrystal = realBoard.PlayerCrystalVisible ? FindCrystalStatus(realBoard.OpponentCrystalParent) : null;
         if (pCrystal != null && realBoard.PlayerCrystalVisible && !HasCrystal(state, Team.Player))
-            state.Units.Add(CaptureUnit(pCrystal, idCounter++, state.ToSimulationTeam(pCrystal.team),state.TurnCount,state.RealActorTeam == Team.Player));
+            state.Units.Add(CaptureUnit(pCrystal, idCounter++, state.ToSimulationTeam(pCrystal.team),state.TurnCount,state.RealActorTeam == Team.Player,!state.Simultaneous));
 
         // Owned structures also provide friendly vision. Only the board's observed snapshot is read.
         foreach (var observer in realBoard.SpecialObservedActors)
             if (observer.type != Type.Unit && (observer.team == realBoard.ActorTeam || observer.kind == Kind.SubCrystal)
                 && capturedActors.Add(observer))
-                state.Units.Add(CaptureUnit(observer, idCounter++, state.ToSimulationTeam(observer.team),state.TurnCount,state.RealActorTeam == Team.Player));
+                state.Units.Add(CaptureUnit(observer, idCounter++, state.ToSimulationTeam(observer.team),state.TurnCount,state.RealActorTeam == Team.Player,
+                    !state.Simultaneous || observer.team == state.RealActorTeam));
 
         // AP
         state.EnemyAPReset = apSystem.GetMaxAP(realBoard.ActorTeam);
@@ -251,6 +258,7 @@ public partial class SimBoardState
         // Opponent population is private. Keep the existing base estimate within authored limits.
         state.PlayerAPReset = Mathf.Clamp(30, 0, APSystem.MaximumAP);
         state.PlayerAP = state.PlayerAPReset;
+        if (state.Simultaneous) state.CaptureTimeModel(runtime, capturedActors);
 
         // 建築カウント
         state.EnemyBuildingCounts = new Dictionary<FacilityKind, int>(realBoard.EnemyBuildingCounts);
@@ -269,7 +277,7 @@ public partial class SimBoardState
         return false;
     }
 
-    static SimUnit CaptureUnit(Status s, int id, Team simulationTeam, int round, bool swapCounterTeams = false)
+    static SimUnit CaptureUnit(Status s, int id, Team simulationTeam, int round, bool swapCounterTeams = false, bool allowPrivateClock = true)
     {
         var recovery = BarrierSystem.CopyState(s.BarrierRecovery);
         var su = new SimUnit
@@ -278,6 +286,7 @@ public partial class SimBoardState
             Team = simulationTeam,
             Kind = s.kind,
             ActionProfile = BoardActionProfile.For(s),
+            Timing = RealtimeUnitTimings.Resolve(s),
             Facility = s.facilityKind,
             Type = s.type,
             HP = s.HP,
@@ -302,13 +311,13 @@ public partial class SimBoardState
             IsPrimaryCommander = s.IsPrimaryCommander,
             AssignedSkillId = s.AssignedSkillId,
             SkillCooldown = s.SkillCooldown,
-            SummonAttackLocked = SummonTurnRules.AttackLocked(s),
+            SummonAttackLocked = allowPrivateClock && SummonTurnRules.AttackLocked(s),
             NormalAttacksThisTurn = s.NormalAttacksThisTurn,
             Fatigue = s.Fatigue,
             ShieldTurns = s.kind == Kind.Crystal ? 0 : s.ShieldTurns,
             ShieldActivated = s.kind != Kind.Crystal && s.ShieldActivated,
             LifeIdentity = s.ReflectionLifeId,
-            CrystalCounter = s.kind == Kind.Crystal ? s.CrystalCounter?.Copy(swapCounterTeams) : null,
+            CrystalCounter = s.kind == Kind.Crystal ? s.CrystalCounter?.Copy(swapCounterTeams,simulationTeam==Team.Enemy) : null,
             Passive = s.passiveskill,
             AssassinPassive = SpecialSkillRuntime.HasAssassinPassive(s),
             IceBindTurns = s.Special?.iceBindTurns ?? 0, DeathCurseTurns = s.Special?.deathCurseTurns ?? 0,
@@ -340,9 +349,10 @@ public partial class SimBoardState
         return su;
     }
 
-    static SimUnit CaptureObservedUnit(Status actor,int id,Team simulationTeam,int round,AIBoardState board)
+    static SimUnit CaptureObservedUnit(Status actor,int id,Team simulationTeam,int round,AIBoardState board,bool simultaneous)
     {
-        var result=CaptureUnit(actor,id,simulationTeam,round,board.ActorTeam == Team.Player);
+        bool ownClock = actor.team == board.ActorTeam || !simultaneous;
+        var result=CaptureUnit(actor,id,simulationTeam,round,board.ActorTeam == Team.Player,ownClock);
         if (actor.team == board.ActorTeam && actor.type == Type.Unit && actor.kind != Kind.Crystal) result.ArmyBonus = board.OwnArmyBonus;
         result.WildBossProtected=AIActionEvaluator.IsObservedWildBossProtected(board,actor);
         return result;
@@ -374,6 +384,7 @@ public partial class SimBoardState
     {
         var copy = SimBoardPool.RentBoard();
         copy.RealActorTeam = RealActorTeam;
+        CopyTimeModel(copy);
         copy.Simultaneous = Simultaneous; copy.FatigueMaximum = FatigueMaximum; copy.SummonAPMultiplier = SummonAPMultiplier;
         copy.EnemyAvailableSummons = EnemyAvailableSummons; copy.PlayerAvailableSummons = PlayerAvailableSummons;
         copy.EnemySummonDirection = EnemySummonDirection;
@@ -538,6 +549,7 @@ public partial class SimBoardState
             Passive = authored ? definition.Passive : PassiveSkill.None,
             AssassinPassive = authored && definition.AssassinPassive,
             ActionProfile = authored ? definition.ActionProfile : null,
+            Timing = authored ? definition.Timing : RealtimeUnitTimings.Defaults(kind),
         };
     }
 
@@ -560,7 +572,7 @@ public partial class SimBoardState
     /// <summary>ワールド座標をXZ平面セル座標に変換（GridHelper.ToGridXZ のエイリアス）</summary>
     public static Vector3Int ToCell(Vector3 v) => GridHelper.ToGridXZ(v);
 
-    public int GetAP(Team team) => team == Team.Enemy ? EnemyAP : PlayerAP;
+    public int GetAP(Team team) => Mathf.Max(0, (team == Team.Enemy ? EnemyAP - EnemyReservedAP : PlayerAP - PlayerReservedAP));
 
     public int NextUnitId()
     {

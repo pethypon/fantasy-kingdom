@@ -47,7 +47,7 @@ public static class NaturalRecoverySystem
 
     public static void ProcessActorEnd(Status actor, int round)
     {
-        if (!Eligible(actor)) return;
+        if (!Eligible(actor) || SimultaneousRecoveryRules.Active(actor)) return;
         var state = actor.NaturalRecovery ?? (actor.NaturalRecovery = new NaturalRecoveryState());
         if (state.LastProcessedRound == round) return;
         state.LastProcessedRound = round; state.HasTurnBaseline = true;
@@ -66,7 +66,7 @@ public static class NaturalRecoverySystem
 
     public static void ProcessActor(Status actor, int round)
     {
-        if (!Eligible(actor)) return;
+        if (!Eligible(actor) || SimultaneousRecoveryRules.Active(actor)) return;
         var state = actor.NaturalRecovery ?? (actor.NaturalRecovery = new NaturalRecoveryState());
         if (state.LastProcessedRound == round) return;
         state.LastProcessedRound = round;

@@ -16,7 +16,7 @@ public partial class AIMinimaxEngine
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
 
         // ゲーム終了チェック
-        if (board.IsTerminal())
+        if (board.IsTerminal() || board.Simultaneous && board.SimulationTimeLimitReached)
         {
             _nodesEvaluated++;
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
@@ -24,10 +24,11 @@ public partial class AIMinimaxEngine
 
         // ターン遷移: Player のターン開始をシミュレーション
         yield return null;
-        board.SimulateTurnTransition(Team.Player);
+        if (board.Simultaneous) board.AdvanceSimulationTime(board.ReactionSeconds);
+        else board.SimulateTurnTransition(Team.Player);
 
         // ゲーム終了チェック（DoTで死亡した場合）
-        if (board.IsTerminal())
+        if (board.IsTerminal() || board.Simultaneous && board.SimulationTimeLimitReached)
         {
             _nodesEvaluated++;
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
@@ -91,10 +92,10 @@ public partial class AIMinimaxEngine
             float score;
             try
             {
-            boardCopy.ApplyAction(actions[i]);
+            if (!boardCopy.ApplyAction(actions[i])) continue;
 
             // Playerの残りターンをgreedyに実行
-            yield return SimulateGreedyTurnSteps(boardCopy, Team.Player);
+            if (!boardCopy.Simultaneous) yield return SimulateGreedyTurnSteps(boardCopy, Team.Player);
 
             if (depth < maxDepth)
             {
@@ -103,6 +104,7 @@ public partial class AIMinimaxEngine
             }
             else
             {
+                if (boardCopy.Simultaneous) boardCopy.AdvanceSimulationTime(boardCopy.ReactionSeconds);
                 score = SimBoardEvaluator.Evaluate(boardCopy);
                 _nodesEvaluated++;
             }
@@ -157,7 +159,7 @@ public partial class AIMinimaxEngine
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
 
         // ゲーム終了チェック
-        if (board.IsTerminal())
+        if (board.IsTerminal() || board.Simultaneous && board.SimulationTimeLimitReached)
         {
             _nodesEvaluated++;
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
@@ -165,9 +167,10 @@ public partial class AIMinimaxEngine
 
         // ターン遷移: AI(Enemy)のターン開始をシミュレーション
         yield return null;
-        board.SimulateTurnTransition(Team.Enemy);
+        if (board.Simultaneous) board.AdvanceSimulationTime(board.ReactionSeconds);
+        else board.SimulateTurnTransition(Team.Enemy);
 
-        if (board.IsTerminal())
+        if (board.IsTerminal() || board.Simultaneous && board.SimulationTimeLimitReached)
         {
             _nodesEvaluated++;
             { _nodeScore = SimBoardEvaluator.Evaluate(board); yield break; }
@@ -226,9 +229,9 @@ public partial class AIMinimaxEngine
             float score;
             try
             {
-            boardCopy.ApplyAction(actions[i]);
+            if (!boardCopy.ApplyAction(actions[i])) continue;
 
-            yield return SimulateGreedyTurnSteps(boardCopy, Team.Enemy);
+            if (!boardCopy.Simultaneous) yield return SimulateGreedyTurnSteps(boardCopy, Team.Enemy);
 
             if (depth < maxDepth)
             {
@@ -237,6 +240,7 @@ public partial class AIMinimaxEngine
             }
             else
             {
+                if (boardCopy.Simultaneous) boardCopy.AdvanceSimulationTime(boardCopy.ReactionSeconds);
                 score = SimBoardEvaluator.Evaluate(boardCopy);
                 _nodesEvaluated++;
             }

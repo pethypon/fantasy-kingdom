@@ -27,6 +27,7 @@ public class UnitClick : MonoBehaviour
         this.playermove = playermove;
         this.turnGenerator = turnGenerator;
         this.attackGenerator = attackGenerator;
+        SimultaneousSelectionGroups.Ensure(this,turnGenerator);
     }
 
     // ---- 左クリック：プレイヤーユニットまたは建築物選択 ----
@@ -42,6 +43,8 @@ public class UnitClick : MonoBehaviour
     {
         if (candidate == null || !candidate.IsAlive) return;
         if (candidate.team == Team.Player && !CanSelectPlayer(candidate)) return;
+        if (SimultaneousSelectionGroups.TryAddClick(this,candidate)) return;
+        SimultaneousSelectionGroups.NotePrimary(this,candidate);
         turnGenerator.Systems.MoveGenerator.MoveReset();
         playermove.MenuSwitch = false;
         turnGenerator.Context.SelectUnit = null;
@@ -82,6 +85,8 @@ public class UnitClick : MonoBehaviour
     }
 
     // ---- 左クリック（移動確定 or 再選択） ----
+    internal void SelectFromGroup(Status actor) => SelectCandidate(actor,default);
+
     public void Click2()
     {
         if (playermove != null && playermove.BuildMode) return;
@@ -164,6 +169,13 @@ public class UnitClick : MonoBehaviour
         var simultaneous = turnGenerator.Simultaneous;
         if (simultaneous?.Enabled == true)
         {
+            if(simultaneous.CombatV03)
+            {
+                bool started=simultaneous.TryStartAttack(actor,target,out var why);
+                if(!started && why != null) ToastMessageUI.Show(why,ToastMessageUI.MessageType.Warning);
+                if(started && playerattack != null) playerattack.AttackSuccess=true;
+                return started;
+            }
             bool success = simultaneous.TryCommit(actor, () => CommitPlayerNormalAttack(actor, target), out var reason);
             if (!success && reason != null) ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
             return success;
@@ -305,7 +317,7 @@ public class UnitClick : MonoBehaviour
         playermove.MenuSwitch = false;
         turnGenerator.Systems.APSystem.ConsumeSkill(Team.Player, skill.APCost, playermove.SelectedUnit);
         playerattack.AttackSuccess = true;
-        if (turnGenerator.Simultaneous?.Enabled == true) actor.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill);
+        if (turnGenerator.Simultaneous?.Enabled == true) { actor.SkillCooldown = AIActionExecutor.GetSkillCooldown(skill); if(turnGenerator.Simultaneous.RealtimeV06) SpecialSkillRuntime.MarkLegacySkillConsumed(actor,actor.SkillCooldown); }
 
         // ---- ML観測: プレイヤーのスキル使用をMLシステムに記録 ----
         if (turnGenerator.Systems.AICommander != null)
@@ -346,6 +358,7 @@ public class UnitClick : MonoBehaviour
     // ---- 移動先(MovePoint)クリック時の処理 ----
     private void HandleMovePointClick(Vector3 to)
     {
+        if(SimultaneousSelectionGroups.TryMoveGroup(this,to))return;
         var simultaneous = turnGenerator.Simultaneous;
         if (simultaneous?.Enabled == true)
         {
@@ -353,6 +366,36 @@ public class UnitClick : MonoBehaviour
                 ToastMessageUI.Show(reason, ToastMessageUI.MessageType.Warning);
         }
         else CommitMoveDestination(to);
+    }
+    // Group commands reuse the exact single-unit move commit, with selection restored synchronously.
+    internal bool TryGroupSingleMove(Status actor,Vector3 destination)
+    {
+        if(playermove==null||turnGenerator?.Simultaneous?.Enabled!=true||actor==null||actor.team!=Team.Player||turnGenerator.DeveloperPlayerAIEnabled)return false;
+        Status primary=playermove.SelectedUnit,contextSelection=turnGenerator.Context.SelectUnit,clicked=playermove.ClickedUnit;
+        Vector3 position=playermove.SelectedUnitPosition,old=turnGenerator.Context.OldCell,next=turnGenerator.Context.NewCell;
+        bool menu=playermove.MenuSwitch;
+        try
+        {
+            playermove.SelectedUnit=actor;playermove.SelectedUnitPosition=actor.transform.position;turnGenerator.Context.SelectUnit=actor;
+            return turnGenerator.Simultaneous.TryCommit(actor,()=>CommitMoveDestination(destination),out _);
+        }
+        finally
+        {
+            playermove.SelectedUnit=primary!=null&&primary.IsAlive?primary:null;
+            turnGenerator.Context.SelectUnit=contextSelection!=null&&contextSelection.IsAlive?contextSelection:null;
+            playermove.SelectedUnitPosition=primary!=null&&primary.IsAlive?primary.transform.position:position;
+            playermove.ClickedUnit=clicked!=null&&clicked.IsAlive?clicked:null;
+            playermove.MenuSwitch=menu&&playermove.SelectedUnit!=null;
+            turnGenerator.Context.OldCell=turnGenerator.Context.SelectUnit!=null?turnGenerator.Context.SelectUnit.transform.position:old;
+            turnGenerator.Context.NewCell=next;
+            if(!turnGenerator.IsGameOver)
+            {
+                turnGenerator.Systems.MoveGenerator.MoveReset();
+                if(playermove.MenuSwitch)turnGenerator.Systems.MoveGenerator.MoveCore(playermove.SelectedUnit,playermove.SelectedUnitPosition);
+                if(primary!=null&&primary.IsAlive)turnGenerator.Systems.UnitPanelUI?.Show(primary);
+                else turnGenerator.Systems.UnitPanelUI?.Hide();
+            }
+        }
     }
 
     // The preview marker is a convenience, never authorization to spend AP.

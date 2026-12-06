@@ -13,8 +13,8 @@ public class APSystem : MonoBehaviour
     static readonly Dictionary<ActionType, int> BaseCost =
         new Dictionary<ActionType, int>
         {
-            { ActionType.Move,   3 },
-            { ActionType.Attack, 2 },
+            { ActionType.Move,   2 },
+            { ActionType.Attack, 3 },
         };
 
     static readonly HashSet<Kind> HeightCostExempt =
@@ -48,7 +48,9 @@ public class APSystem : MonoBehaviour
     /// <summary>Formal attack quote at projected fatigue; free action tokens are never consumed by a preview.</summary>
     public int CalcAttackCostPreview(Status obj, int fatigue, bool allowAvailableFreeAttack = true)
     {
-        int cost = (int)System.Math.Min(int.MaxValue, (long)BaseAttackCost + SimultaneousResourceRules.Fatigue(obj, fatigue));
+        var runtime=SimultaneousResourceRules.Runtime(obj);
+        int basis=runtime?.CombatV03 == true ? runtime.Settings.normalAttackBaseAP : BaseAttackCost;
+        int cost = (int)System.Math.Min(int.MaxValue, (long)basis + SimultaneousResourceRules.Fatigue(obj, fatigue));
         cost = SpecialSkillRuntime.AttackAPAdjustment(obj, cost);
         if (allowAvailableFreeAttack && SpecialSkillRuntime.HasFreeAttackAP(obj)) return 0;
         return Mathf.Max(1, cost);
@@ -77,6 +79,9 @@ public class APSystem : MonoBehaviour
                        Vector3 from = default, Vector3 to = default)
         => (SimultaneousResourceRules.Runtime(obj)?.Enabled != true || SimultaneousResourceRules.Runtime(obj).CanAct(obj,out _))
             && !(action == ActionType.Attack && (SummonTurnRules.AttackLocked(obj) || NormalAttackTurnRules.Exhausted(obj)))
+            && !(action == ActionType.Attack && SimultaneousResourceRules.Runtime(obj)?.AttackCooldownRemaining(obj) > 1e-8)
+            && !(action == ActionType.Attack && SimultaneousResourceRules.Runtime(obj)?.PostMoveAttackDelayRemaining(obj) > 1e-8)
+            && !(action == ActionType.Move && SimultaneousResourceRules.Runtime(obj)?.MoveCooldownRemaining(obj) > 1e-8)
             && _factionState.GetAP(team) >= CalcCost(action, obj, from, to);
 
     // ==== AP 消費 + 疲労更新 ====
@@ -89,7 +94,16 @@ public class APSystem : MonoBehaviour
             SpecialSkillRuntime.ConsumeFreeAP(obj, action == ActionType.Move);
         _factionState.ModifyAP(team, -cost);
         SimultaneousResourceRules.AddFatigue(obj, 1 + GameConstants.GetExtraFatiguePerAction(obj.kind));
+        if(action==ActionType.Move) SimultaneousResourceRules.Runtime(obj)?.RecordVoluntaryMove(obj,from,to);
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} / {action}  コスト:{cost}  残AP:{_factionState.GetAP(team)}  疲労:{obj.Fatigue}");
+    }
+    /// <summary>Settle the integer quote accepted at command start, never a later fatigue-dependent price.</summary>
+    internal void ConsumeReservedAttack(Status actor,int quote,AbilityResetScope freeScope)
+    {
+        OnNonMoveAction?.Invoke(actor.team);
+        SpecialSkillRuntime.ConsumeReservedFreeAttack(actor,freeScope);
+        _factionState.ModifyAP(actor.team,-quote);
+        SimultaneousResourceRules.AddFatigue(actor,1+GameConstants.GetExtraFatiguePerAction(actor.kind));
     }
 
     // ==== ターン開始時 AP リセット ====
@@ -99,17 +113,17 @@ public class APSystem : MonoBehaviour
         _factionState.UpdateCitizenAPBonus(team);
         var apData = _factionState.GetAPData(team);
         int prevCurrent = apData.Current;
-        if (GetComponent<TurnGenerator>()?.Simultaneous?.Enabled != true) _factionState.ResetAPForTurn(team);
+        if (GetComponent<TurnGenerator>()?.Simultaneous?.Enabled != true || team != Team.Player && team != Team.Enemy) _factionState.ResetAPForTurn(team);
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} AP リセット: Reset={apData.Reset} Plus={apData.Plus} Minus={apData.Minus} → {apData.Current} (前ターン残={prevCurrent})");
     }
 
     // ==== 疲労リセット ====
     public void ResetFatigue(Transform unitParent)
     {
-        if (GetComponent<TurnGenerator>()?.Simultaneous?.Enabled == true) return;
+        bool simultaneous=GetComponent<TurnGenerator>()?.Simultaneous?.Enabled == true;
         foreach (Status s in unitParent.GetComponentsInChildren<Status>())
         {
-            if (s.type == Type.Unit) s.Fatigue = 0;
+            if (s.type == Type.Unit && !(simultaneous && (s.team == Team.Player || s.team == Team.Enemy))) s.Fatigue = 0;
         }
     }
 
@@ -120,6 +134,8 @@ public class APSystem : MonoBehaviour
     // ==== スキルAPコスト計算（Special Ability: 省力化対応） ====
     public int CalcSkillCost(int baseCost, Status obj)
     {
+        var runtime=SimultaneousResourceRules.Runtime(obj);
+        if(runtime?.IsResolvingSkill == true) return runtime.ResolvingSkillCost;
         int reduction = SpecialAbilitySystem.GetSkillAPReduction(obj);
         return Mathf.Clamp(baseCost - reduction, 1, MaximumSkillAP);
     }
@@ -133,6 +149,7 @@ public class APSystem : MonoBehaviour
         _factionState.ModifyAP(team, -actualCost);
         SimultaneousResourceRules.AddFatigue(obj, 1 + GameConstants.GetExtraFatiguePerAction(obj.kind));
         obj.FirstSkillUsedThisTurn = true;
+        if(SimultaneousResourceRules.Runtime(obj)?.RealtimeV06==true)SpecialSkillRuntime.MarkLegacyFirstSkillConsumed(obj);
         if (DevelopmentLog.IsEnabled()) DevelopmentLog.Log($"[APSystem] {team} / Skill  コスト:{actualCost}(元:{apCost})  残AP:{_factionState.GetAP(team)}  疲労:{obj.Fatigue}");
     }
 

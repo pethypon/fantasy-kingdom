@@ -51,7 +51,7 @@ public partial class AICommander
             }
 
             float score = action.Score;
-            if (action.Unit != null && _actedUnits.Contains(action.Unit)
+            if ((_turnGen?.Simultaneous?.Settings.combatVersion??0)<6 && action.Unit != null && _actedUnits.Contains(action.Unit)
                 && action.ActionType != AIActionType.Attack && action.ActionType != AIActionType.SkillUse)
                 score *= 0.5f;
 

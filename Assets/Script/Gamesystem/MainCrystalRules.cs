@@ -60,6 +60,8 @@ public static class MainCrystalRules
         if (crystal == null || crystal.kind != Kind.Crystal || !crystal.IsAlive || round < 0
             || attacker == crystal.team || !MainCrystalCounterState.SupportedTeam(attacker)) return;
         if (crystal.CrystalCounter == null) crystal.CrystalCounter = new MainCrystalCounterState();
+        var runtime=crystal.RuntimeSystems?.TurnGenerator?.Simultaneous;
+        if(runtime?.RealtimeV06==true) {runtime.RegisterCrystalHit(crystal);return;}
         crystal.CrystalCounter.Register(attacker, round);
     }
 
@@ -88,8 +90,12 @@ public static class MainCrystalRules
         {
             if (crystal == null || crystal == excludedCrystal || !crystal.IsAlive || crystal.kind != Kind.Crystal || crystal.team != board.OpponentTeam
                 || !board.IsSpecialActorObserved(crystal) || !board.IsVisibleToEnemy(crystal.transform.position)) continue;
-            bool pending = crystal == attackedCrystal || crystal.CrystalCounter?.PendingRound(board.ActorTeam) == board.TurnCount;
-            if (crystal.CrystalCounter?.ConsumedRound(board.ActorTeam) >= board.TurnCount) continue;
+            var runtime=actor.RuntimeSystems?.TurnGenerator?.Simultaneous;
+            bool realtime=runtime?.RealtimeV06==true;
+            // A visible windup is public. An opponent's unobserved ready/pending deadline is not.
+            bool pending=realtime?crystal==attackedCrystal || runtime.CrystalCounterWindupRemaining(crystal)>0
+                : crystal == attackedCrystal || crystal.CrystalCounter?.PendingRound(board.ActorTeam) == board.TurnCount;
+            if (!realtime && crystal.CrystalCounter?.ConsumedRound(board.ActorTeam) >= board.TurnCount) continue;
             if (!pending || !board.IsVisibleToEnemy(position) || !InCounterArea(board.TerritorySystem, position, crystal.team)) continue;
             int before = 0;
             foreach (var ally in board.AliveEnemyUnits)
@@ -112,6 +118,7 @@ public static class MainCrystalRules
 [Serializable]
 public sealed class MainCrystalCounterState
 {
+    public RealtimeCrystalCounterClock Realtime;
     public int PlayerPending = -1, EnemyPending = -1, MonsterPending = -1, IntruderPending = -1;
     public int PlayerConsumed = -1, EnemyConsumed = -1, MonsterConsumed = -1, IntruderConsumed = -1;
     public static bool SupportedTeam(Team team) => team == Team.Player || team == Team.Enemy || team == Team.Monster || team == Team.Intruder;
@@ -130,9 +137,10 @@ public sealed class MainCrystalCounterState
         if (!SupportedTeam(team) || round < 0 || ConsumedRound(team) >= round || PendingRound(team) != round) return false;
         Pending(team, -1); Consumed(team, round); return true;
     }
-    public MainCrystalCounterState Copy(bool swapPlayerEnemy = false)
+    public MainCrystalCounterState Copy(bool swapPlayerEnemy = false,bool includeRealtime = true)
     {
         var copy = (MainCrystalCounterState)MemberwiseClone();
+        copy.Realtime=includeRealtime?Realtime?.Copy():null;
         if (swapPlayerEnemy)
         {
             copy.PlayerPending = EnemyPending; copy.EnemyPending = PlayerPending;
@@ -142,6 +150,7 @@ public sealed class MainCrystalCounterState
     }
     public bool IsValidForRound(int round) => ValidSlot(PlayerPending, round) && ValidSlot(EnemyPending, round)
         && ValidSlot(MonsterPending, round) && ValidSlot(IntruderPending, round) && ValidSlot(PlayerConsumed, round)
-        && ValidSlot(EnemyConsumed, round) && ValidSlot(MonsterConsumed, round) && ValidSlot(IntruderConsumed, round);
+        && ValidSlot(EnemyConsumed, round) && ValidSlot(MonsterConsumed, round) && ValidSlot(IntruderConsumed, round)
+        && (Realtime==null || Realtime.Valid);
     static bool ValidSlot(int value, int round) => value >= -1 && value <= round;
 }

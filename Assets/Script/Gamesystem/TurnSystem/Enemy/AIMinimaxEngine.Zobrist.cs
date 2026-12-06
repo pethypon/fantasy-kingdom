@@ -102,6 +102,31 @@ public partial class AIMinimaxEngine
         h ^= RecoveryHash((ulong)(uint)board.TurnCount ^ ((ulong)(uint)board.RealActorTeam << 32));
         h ^= RecoveryHash((ulong)(uint)board.EnemyAPReset | (ulong)(uint)board.PlayerAPReset << 32);
         h ^= RecoveryHash(((ulong)(uint)board.EnemySummons | (ulong)(uint)board.PlayerSummons << 32) ^ 0x7C8B51D0F926AE43UL);
+        if (board.Simultaneous)
+        {
+            ulong time = 0x23CE87B1DF3095A4UL;
+            MixSemantic(ref time, Milliseconds(board.SimulationSeconds)); MixSemantic(ref time, Milliseconds(board.RoundSecondsRemaining));
+            MixSemantic(ref time, Milliseconds(board.APRecoveryFraction));
+            MixSemantic(ref time, Milliseconds(board.GlobalFatigueFraction)); MixSemantic(ref time, board.IndividualFatigue ? 1 : 0); MixSemantic(ref time, board.EnemyReservedAP); MixSemantic(ref time, board.PlayerReservedAP);
+            MixSemantic(ref time, Milliseconds(board.EnemyActionCooldown)); MixSemantic(ref time, Milliseconds(board.PlayerActionCooldown));
+            MixSemantic(ref time, Milliseconds(board.EnemySummonCooldown)); MixSemantic(ref time, Milliseconds(board.PlayerSummonCooldown));
+            MixSemantic(ref time, Milliseconds(board.AttackCycleSeconds)); MixSemantic(ref time, Milliseconds(board.AttackWindupSeconds));
+            MixSemantic(ref time, board.NormalAttackBaseAP); MixSemantic(ref time, board.APPerSecond);
+            MixSemantic(ref time, board.FatigueMaximum); MixSemantic(ref time, Milliseconds(board.FatigueRecoverySeconds));
+            MixSemantic(ref time, Milliseconds(board.SummonLockSeconds)); MixSemantic(ref time, board.SummonAPMultiplier);
+            MixSemantic(ref time, board.EnemyAvailableSummons); MixSemantic(ref time, board.PlayerAvailableSummons);
+            MixSemantic(ref time, board.ReachedCommonBoundary ? 1 : 0);
+            MixSemantic(ref time, board.CompleteRealtime ? 1 : 0);
+            MixSemantic(ref time, board.ownSouls); MixSemantic(ref time, board.possibleOpponentSouls);
+            MixSemantic(ref time, Milliseconds(board.PassiveSoulRemaining)); MixSemantic(ref time, board.PassiveSoulAmount);
+            foreach (var attack in board.PendingAttacks)
+            {
+                MixSemantic(ref time, attack.Actor); MixSemantic(ref time, attack.Target); MixSemantic(ref time, attack.Cost);
+                MixSemantic(ref time, Milliseconds(attack.Remaining)); MixSemantic(ref time, (int)attack.Order);
+                MixSemantic(ref time, attack.Origin.x); MixSemantic(ref time, attack.Origin.z); MixSemantic(ref time,(int)attack.Facing);
+            }
+            h ^= RecoveryHash(time);
+        }
         return h;
     }
 
@@ -112,6 +137,7 @@ public partial class AIMinimaxEngine
 
     static void MixSemantic(ref ulong hash, int value)
     { unchecked { hash = (ulong)RecoveryHash(hash ^ (uint)value); } }
+    static int Milliseconds(double value) => (int)System.Math.Round(System.Math.Min(int.MaxValue / 1000d, System.Math.Max(0,value)) * 1000);
     static long SemanticUnitHash(SimUnit u)
     {
         ulong h = 0xDEADBEEF9312B51FUL;
@@ -122,6 +148,14 @@ public partial class AIMinimaxEngine
         MixSemantic(ref h, (int)u.Direction); MixSemantic(ref h, u.Barrier); MixSemantic(ref h, u.MaxBarrier);
         MixSemantic(ref h, u.AssignedSkillId); MixSemantic(ref h, u.SkillCooldown); MixSemantic(ref h, u.Fatigue);
         MixSemantic(ref h, u.SummonAttackLocked ? 1 : 0);
+        MixSemantic(ref h, Milliseconds(u.ActionCooldown)); MixSemantic(ref h, Milliseconds(u.AttackCooldown));
+        MixSemantic(ref h, Milliseconds(u.MoveCooldown)); MixSemantic(ref h, Milliseconds(u.PostMoveAttackDelay));
+        MixSemantic(ref h, Milliseconds(u.Timing.MoveCooldownSeconds)); MixSemantic(ref h, Milliseconds(u.Timing.PostMoveAttackDelaySeconds));
+        MixSemantic(ref h, Milliseconds(u.Timing.AttackCooldownSeconds)); MixSemantic(ref h, Milliseconds(u.Timing.AttackWindupSeconds));
+        MixSemantic(ref h, Milliseconds(u.FatigueRecovery)); MixSemantic(ref h, Milliseconds(u.SummonAttackRemaining));
+        MixSemantic(ref h, u.AttackWindingUp ? 1 : 0);
+        MixSemantic(ref h, u.TimedRecovery ? 1 : 0); MixSemantic(ref h, u.TimedHealingBlocked ? 1 : 0);
+        MixSemantic(ref h, Milliseconds(u.HPRecoveryRemaining)); MixSemantic(ref h, Milliseconds(u.BarrierRecoveryRemaining));
         MixSemantic(ref h, u.NormalAttacksThisTurn);
         MixSemantic(ref h, u.ShieldTurns); MixSemantic(ref h, u.ShieldActivated ? 1 : 0); MixSemantic(ref h, (int)u.Passive);
         MixSemantic(ref h, u.IsBoss ? 1 : 0); MixSemantic(ref h, u.IsPrimaryCommander ? 1 : 0);
@@ -130,10 +164,18 @@ public partial class AIMinimaxEngine
         MixSemantic(ref h, u.IceBindTurns); MixSemantic(ref h, u.DeathCurseTurns);
         MixSemantic(ref h, u.MartyrWardTurns); MixSemantic(ref h, u.ShieldStance ? 1 : 0);
         MixSemantic(ref h, u.VisionZeroTurns); MixSemantic(ref h, u.ScoutVisionPenaltyTurns); MixSemantic(ref h, u.InnateVisionBonus);
+        MixSemantic(ref h,Milliseconds(u.IceBindRemaining));MixSemantic(ref h,Milliseconds(u.DeathCurseRemaining));
+        MixSemantic(ref h,Milliseconds(u.MartyrWardRemaining));MixSemantic(ref h,Milliseconds(u.ShieldStanceRemaining));
+        MixSemantic(ref h,Milliseconds(u.VisionZeroRemaining));MixSemantic(ref h,Milliseconds(u.ScoutVisionPenaltyRemaining));
         long effects = 0;
         foreach (var effect in u.Effects)
         {
             ulong e = (uint)effect.Debuff | (ulong)(uint)effect.Buff << 32;
+            if(effect.Timed)
+            {
+                MixSemantic(ref e,Milliseconds(effect.RemainingSeconds));MixSemantic(ref e,Milliseconds(effect.NextTickSeconds));
+                MixSemantic(ref e,effect.DotSlices);MixSemantic(ref e,effect.DotRemainder);
+            }
             effects = unchecked(effects + RecoveryHash(e ^ (ulong)(uint)effect.RemainingTurns * 0x9E3779B97F4A7C15UL));
         }
         h ^= (ulong)effects;

@@ -9,6 +9,7 @@ public sealed class SummonUnitTooltip : MonoBehaviour, IPointerEnterHandler, IPo
 {
     static SummonTooltipView view;
     public UnitData Definition { get; set; }
+    public SummonSystem Summons { get; set; }
     internal SlidePanelUI Panel { get; private set; }
     internal ScrollRect Scroll { get; private set; }
 
@@ -35,7 +36,7 @@ public sealed class SummonUnitTooltip : MonoBehaviour, IPointerEnterHandler, IPo
     void OnDestroy() { if (view != null) view.Hide(this); }
     public static void HideCurrent() { if (view != null) view.Hide(); }
 
-    public static string Description(UnitData data)
+    public static string Description(UnitData data,SummonSystem summons=null)
     {
         if (data == null) return "駒のデータが未登録です。";
         var prefab = data.prefab != null ? data.prefab.GetComponentInChildren<Status>(true) : null;
@@ -48,7 +49,7 @@ public sealed class SummonUnitTooltip : MonoBehaviour, IPointerEnterHandler, IPo
             text.Append("　バリア ").Append(barrier);
         }
         text.Append("　攻撃 ").Append(data.FixedATK);
-        text.Append("\n<b>制作費</b> AP ").Append(data.costAP).Append("　").Append(BuildSummonUIBuilder.FormatAuthoredUnitCost(data));
+        text.Append("\n<b>制作費</b> AP ").Append(summons!=null ? summons.SummonAPCost(data) : data.costAP).Append("　").Append(BuildSummonUIBuilder.FormatAuthoredUnitCost(data));
         var upkeep = data.GetFixedUpkeep();
         text.Append("\n<b>維持費/ターン</b>　").Append(upkeep.IsEmpty ? "なし" : BuildSummonUIBuilder.FormatProductionBundle(upkeep));
         if (data.specialSkill != null && data.specialSkill.ability != UnitSpecialSkill.None)
@@ -94,7 +95,7 @@ public sealed class SummonTooltipView : MonoBehaviour
             label.raycastTarget = false; UIFactory.StretchFill(label.rectTransform);
             label.rectTransform.offsetMin = new Vector2(18, 14); label.rectTransform.offsetMax = new Vector2(-18, -14);
         }
-        label.text = SummonUnitTooltip.Description(source.Definition);
+        label.text = SummonUnitTooltip.Description(source.Definition,source.Summons);
         // A newly created TMP under the hidden popup must initialize before measuring.
         // Otherwise the first hover can size the background to the minimum height.
         gameObject.SetActive(true);

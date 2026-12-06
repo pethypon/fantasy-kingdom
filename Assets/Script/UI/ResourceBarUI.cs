@@ -30,6 +30,10 @@ public class ResourceBarUI : MonoBehaviour
     private int lastSubCrystals = -1, lastSouls = -2;
     private TextMeshProUGUI soulText;
     private int lastAttackUntil, lastHealUntil, lastAttackStacks, lastHealStacks;
+    private TurnGenerator turn;
+    private int lastSoulClock=-1;
+    private bool forecastBound;
+    private SimultaneousEconomyPresentation economyPreview;
 
     private void Awake()
     {
@@ -69,14 +73,25 @@ public class ResourceBarUI : MonoBehaviour
             : factionState.EnemyResources;
 
         if (res == null) return;
+        if(turn==null)turn=factionState.GetComponent<TurnGenerator>();
+        if(!forecastBound && turn!=null && displayTeam==Team.Player)
+        {
+            forecastBound=true;economyPreview=new SimultaneousEconomyPresentation(turn);
+            BindForecast(woodText,ResourceKind.Wood);BindForecast(stoneText,ResourceKind.Stone);
+            BindForecast(ironText,ResourceKind.Iron);BindForecast(magicOreText,ResourceKind.MagicOre);
+            BindForecast(wheatText,ResourceKind.Wheat);BindForecast(breadText,ResourceKind.Bread);
+            BindForecast(waterText,ResourceKind.Water);BindForecast(citizenText,ResourceKind.Citizen);
+        }
 
         int citizenCap = factionState.GetCitizenCap(displayTeam);
         int subCrystals = factionState.GetSubCrystals(displayTeam);
         var account = factionState.Rewards?.Account(displayTeam);
         int souls = account?.souls ?? -1;
         if (souls != lastSouls || account != null && (account.attackUntil != lastAttackUntil || account.healUntil != lastHealUntil
-            || account.attackStacks != lastAttackStacks || account.healStacks != lastHealStacks))
+            || account.attackStacks != lastAttackStacks || account.healStacks != lastHealStacks)
+            || turn?.Simultaneous?.Enabled==true && turn.Simultaneous.Settings.passiveSouls && (int)turn.Simultaneous.Elapsed!=lastSoulClock)
         {
+            lastSoulClock=turn?.Simultaneous==null ? -1 : (int)turn.Simultaneous.Elapsed;
             lastSouls = souls;
             if (soulText != null)
             {
@@ -91,6 +106,8 @@ public class ResourceBarUI : MonoBehaviour
                     {
                         var settings = factionState.Rewards.settings;
                         string detail = $"召喚の魂　{souls} / {settings.soulCap}";
+                        if(turn?.Simultaneous?.Enabled==true && turn.Simultaneous.Settings.passiveSouls)
+                            detail+=$"\n次の魂 +{turn.Simultaneous.Settings.passiveSoulAmount} まで {Mathf.CeilToInt((float)turn.Simultaneous.Recovery.NextSoulRemaining(turn.Simultaneous.Settings))}s";
                         if (account.attackStacks > 0) detail += $"\n攻撃力 +{account.attackStacks * settings.attackPercent}%　第{account.attackUntil - 1}ターンまで";
                         if (account.healStacks > 0) detail += $"\n回復量 +{account.healStacks * settings.healingPercent}%　第{account.healUntil - 1}ターンまで";
                         tooltip.Value = detail;
@@ -119,6 +136,11 @@ public class ResourceBarUI : MonoBehaviour
         SetText(waterText,    "水",   res.Water,    "#6CB8D4");
         SetTextWithCap(citizenText, "市民", res.Citizen, citizenCap, "#78C888");
         SetText(subCrystalText, "副晶", subCrystals, "#58C8E8");
+    }
+    void BindForecast(TextMeshProUGUI text,ResourceKind resource)
+    {
+        var tooltip=text?.GetComponentInParent<ResourceValueTooltip>();
+        if(tooltip!=null)tooltip.DetailProvider=()=>economyPreview.Describe(resource);
     }
 
     private static void SetText(TextMeshProUGUI tmp, string label, int value, string colorHex)

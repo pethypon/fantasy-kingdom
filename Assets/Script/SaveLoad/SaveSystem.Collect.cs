@@ -17,6 +17,9 @@ public static partial class SaveSystem
         var data = new GameSaveData
         {
             Turn = turnGen.Context.Turn,
+            PreserveLegacySave=turnGen.Context.PreserveLegacySave,
+            EstimatedRealtimeClock=turnGen.Context.EstimatedRealtimeClock,
+            MigratedFromVersion=turnGen.Context.MigratedFromVersion,
             HasSimultaneousMode = turnGen.Simultaneous?.Enabled == true,
             Simultaneous = turnGen.Simultaneous?.Enabled == true ? turnGen.Simultaneous.Capture() : null,
             SummonTurn = turnGen.Systems.SummonSystem?.CaptureTurnRules(),

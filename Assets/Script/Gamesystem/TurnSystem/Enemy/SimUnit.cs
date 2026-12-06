@@ -22,6 +22,7 @@ public class SimUnit
             int previous = hp;
             if (value < hp && Type == Type.Unit)
             {
+                ResetTimedRecovery();
                 NaturalRecoverySafeTurns = 0; NaturalRecoveryHpLost = true;
             }
             hp = value;
@@ -38,6 +39,7 @@ public class SimUnit
         set
         {
             int next = Mathf.Clamp(value, 0, Mathf.Max(0, MaxBarrier));
+            if (next < barrier) ResetTimedRecovery();
             barrier = next;
         }
     }
@@ -63,6 +65,15 @@ public class SimUnit
     public bool SummonAttackLocked;
     public int NormalAttacksThisTurn;
     public int Fatigue;
+    // Remaining game seconds, never wall-clock timestamps. Kept independent by Clone.
+    public double ActionCooldown, AttackCooldown, FatigueRecovery, SummonAttackRemaining;
+    public double MoveCooldown, PostMoveAttackDelay;
+    public RealtimeUnitTiming Timing = new RealtimeUnitTiming(1,.4,1.2,.6);
+    public bool AttackWindingUp;
+    public bool TimedRecovery, TimedHealingBlocked;
+    public double HPRecoveryRemaining, BarrierRecoveryRemaining, HPQuietSeconds = 20, BarrierQuietSeconds = 15;
+    public void ResetTimedRecovery()
+    { if (TimedRecovery) { HPRecoveryRemaining=HPQuietSeconds; BarrierRecoveryRemaining=BarrierQuietSeconds; } }
     public int ShieldTurns;
     public bool HasDamageShield => Kind != Kind.Crystal && ShieldTurns > 0;
     public string LifeIdentity;
@@ -73,6 +84,7 @@ public class SimUnit
     public bool AssassinPassive;
     public int IceBindTurns, DeathCurseTurns, MartyrWardTurns;
     public bool ShieldStance;
+    public double IceBindRemaining,DeathCurseRemaining,MartyrWardRemaining,ShieldStanceRemaining,VisionZeroRemaining,ScoutVisionPenaltyRemaining;
     public int VisionZeroTurns, ScoutVisionPenaltyTurns, InnateVisionBonus;
     // Immutable current masks are shared by clones until this observer moves or its effects tick.
     public Vector3Int[] CapturedVisionCells;
@@ -109,6 +121,13 @@ public class SimUnit
         c.IsBoss = IsBoss; c.IsWildBoss = IsWildBoss; c.WildBossProtected = WildBossProtected;
         c.IsPrimaryCommander = IsPrimaryCommander; c.AssignedSkillId = AssignedSkillId;
         c.SkillCooldown = SkillCooldown; c.Fatigue = Fatigue;
+        c.ActionCooldown = ActionCooldown; c.AttackCooldown = AttackCooldown;
+        c.MoveCooldown=MoveCooldown; c.PostMoveAttackDelay=PostMoveAttackDelay; c.Timing=Timing;
+        c.FatigueRecovery = FatigueRecovery; c.SummonAttackRemaining = SummonAttackRemaining;
+        c.AttackWindingUp = AttackWindingUp;
+        c.TimedRecovery=TimedRecovery; c.TimedHealingBlocked=TimedHealingBlocked;
+        c.HPRecoveryRemaining=HPRecoveryRemaining; c.BarrierRecoveryRemaining=BarrierRecoveryRemaining;
+        c.HPQuietSeconds=HPQuietSeconds; c.BarrierQuietSeconds=BarrierQuietSeconds;
         c.SummonAttackLocked = SummonAttackLocked;
         c.NormalAttacksThisTurn = NormalAttacksThisTurn;
         c.ShieldTurns = ShieldTurns; c.ShieldActivated = ShieldActivated;
@@ -117,6 +136,8 @@ public class SimUnit
         c.AssassinPassive = AssassinPassive;
         c.IceBindTurns = IceBindTurns; c.DeathCurseTurns = DeathCurseTurns;
         c.MartyrWardTurns = MartyrWardTurns; c.ShieldStance = ShieldStance;
+        c.IceBindRemaining=IceBindRemaining; c.DeathCurseRemaining=DeathCurseRemaining; c.MartyrWardRemaining=MartyrWardRemaining;
+        c.ShieldStanceRemaining=ShieldStanceRemaining; c.VisionZeroRemaining=VisionZeroRemaining; c.ScoutVisionPenaltyRemaining=ScoutVisionPenaltyRemaining;
         c.VisionZeroTurns = VisionZeroTurns; c.ScoutVisionPenaltyTurns = ScoutVisionPenaltyTurns;
         c.InnateVisionBonus = InnateVisionBonus;
         c.CapturedVisionCells = CapturedVisionCells;

@@ -91,6 +91,6 @@ public partial class SimBoardState
 
     public int CalcAttackCost(SimUnit unit)
     {
-        return Mathf.Max(1, APSystem.BaseAttackCost + QuoteFatigue(unit.Fatigue));
+        return Mathf.Max(1, (Simultaneous ? NormalAttackBaseAP : APSystem.BaseAttackCost) + QuoteFatigue(unit.Fatigue));
     }
 }

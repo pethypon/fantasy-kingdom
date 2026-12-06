@@ -15,6 +15,10 @@ public sealed class FacilityDefinitionData : ScriptableObject
     [Range(0, 50)] public int buildAP = 4;
     public FacilityData.FacilityLevelData[] levels = { new FacilityData.FacilityLevelData { HP = 100 } };
     public bool availableToPlayer = true, availableToEnemy = true;
+    [Header("リアルタイムの工事時間（秒）")]
+    public bool useAuthoredConstructionTiming;
+    [Min(.1f)] public float constructionSeconds=5;
+    [Min(0)] public float upgradeSeconds=5;
 
     public bool IsValid => !string.IsNullOrWhiteSpace(definitionId) && levels != null && levels.Length > 0
         && FacilityData.IsKnownKind(behaviourKind);

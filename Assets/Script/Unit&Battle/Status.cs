@@ -193,7 +193,7 @@ public enum BuffType
 //  アクティブエフェクト（状態異常・バフの実体）
 // =====================================================================
 [System.Serializable]
-public class ActiveEffect
+public partial class ActiveEffect
 {
     public StatusEffectType debuffType;
     public BuffType buffType;
@@ -372,6 +372,7 @@ public partial class Status : MonoBehaviour
         set
         {
             int previousHP = hitPoints;
+            value=RealtimeConstructionRules.ClampHpChange(this,previousHP,value);
             if (value < hitPoints)
             {
                 (NaturalRecovery ?? (NaturalRecovery = new NaturalRecoveryState())).RecordHpLoss();

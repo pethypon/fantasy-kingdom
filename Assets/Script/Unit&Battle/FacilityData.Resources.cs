@@ -8,12 +8,7 @@ public static partial class FacilityData
     // ==================================================================
     public static bool CanAfford(FactionState.ResourceData res, ResourceCost cost)
     {
-        return res.Wood     >= cost.Wood
-            && res.Stone    >= cost.Stone
-            && res.Iron     >= cost.Iron
-            && res.MagicOre >= cost.MagicOre
-            && res.Water    >= cost.Water
-            && res.Citizen  >= cost.Citizen;
+        return res != null && res.Citizen >= cost.Citizen && res.CanSpendScaled(RealtimeResourceBundle.From(cost));
     }
 
     // ==================================================================
@@ -21,14 +16,8 @@ public static partial class FacilityData
     // ==================================================================
     public static bool CanAffordProduction(FactionState.ResourceData res, ProductionBundle cost)
     {
-        return res.Wood     >= cost.Wood
-            && res.Stone    >= cost.Stone
-            && res.Iron     >= cost.Iron
-            && res.MagicOre >= cost.MagicOre
-            && res.Wheat    >= cost.Wheat
-            && res.Bread    >= cost.Bread
-            && res.Water    >= cost.Water
-            && res.Citizen  >= cost.Citizen;
+        return res != null && res.Citizen >= cost.Citizen
+            && res.CanSpendScaled(RealtimeResourceBundle.From(cost, FactionState.ResourceData.Scale));
     }
 
     // ==================================================================
@@ -36,12 +25,8 @@ public static partial class FacilityData
     // ==================================================================
     public static void Consume(FactionState.ResourceData res, ResourceCost cost)
     {
-        res.Wood     -= cost.Wood;
-        res.Stone    -= cost.Stone;
-        res.Iron     -= cost.Iron;
-        res.MagicOre -= cost.MagicOre;
-        res.Water    -= cost.Water;
-        res.Citizen  -= cost.Citizen;
+        if (res != null && res.Citizen >= cost.Citizen && res.TrySpendScaled(RealtimeResourceBundle.From(cost)))
+            res.Citizen -= cost.Citizen;
     }
 
     // ==================================================================
@@ -49,14 +34,9 @@ public static partial class FacilityData
     // ==================================================================
     public static void ConsumeProduction(FactionState.ResourceData res, ProductionBundle cost)
     {
-        res.Wood     -= cost.Wood;
-        res.Stone    -= cost.Stone;
-        res.Iron     -= cost.Iron;
-        res.MagicOre -= cost.MagicOre;
-        res.Wheat    -= cost.Wheat;
-        res.Bread    -= cost.Bread;
-        res.Water    -= cost.Water;
-        res.Citizen  -= cost.Citizen;
+        if (res != null && res.Citizen >= cost.Citizen
+            && res.TrySpendScaled(RealtimeResourceBundle.From(cost, FactionState.ResourceData.Scale)))
+            res.Citizen -= cost.Citizen;
     }
 
     // ==================================================================
@@ -64,14 +44,9 @@ public static partial class FacilityData
     // ==================================================================
     public static void AddProduction(FactionState.ResourceData res, ProductionBundle output)
     {
-        res.Wood     += output.Wood;
-        res.Stone    += output.Stone;
-        res.Iron     += output.Iron;
-        res.MagicOre += output.MagicOre;
-        res.Wheat    += output.Wheat;
-        res.Bread    += output.Bread;
-        res.Water    += output.Water;
-        res.Citizen  += output.Citizen;
+        if (res == null) return;
+        res.AddScaled(RealtimeResourceBundle.From(output, FactionState.ResourceData.Scale));
+        res.Citizen = (int)System.Math.Min(int.MaxValue,(long)res.Citizen+System.Math.Max(0,output.Citizen));
     }
 
     // ==================================================================

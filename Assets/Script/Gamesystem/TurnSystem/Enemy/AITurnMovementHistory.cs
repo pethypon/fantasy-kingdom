@@ -11,23 +11,45 @@ public sealed class AITurnMovementHistory
         public Vector3Int Cell;
         public Direction Facing;
         public Vector3Int? RetreatDestination;
+        public double ExpiresAt;
+        public string LifeId;
     }
+    struct BlockedCell {public Vector3Int Cell; public double ExpiresAt;}
     readonly List<Departure> departures = new List<Departure>(Limit);
     // A changed facing may reveal new terrain. Remember a failed prediction
     // for that facing even when the actor turns again before leaving.
     readonly List<Departure> fruitlessReturns = new List<Departure>(Limit);
-    readonly List<Vector3Int> blockedDestinations = new List<Vector3Int>(Limit);
+    readonly List<BlockedCell> blockedDestinations = new List<BlockedCell>(Limit);
     public int Count => departures.Count;
     public int BlockedDestinationCount => blockedDestinations.Count;
     public void Clear() { departures.Clear(); blockedDestinations.Clear(); fruitlessReturns.Clear(); }
 
     /// <summary>Call only after the real executor reports occupancy refusal at the requested destination.</summary>
-    public void RecordBlockedDestination(Vector3 requested)
+    static double Time(Status actor)
     {
+        var runtime=SimultaneousResourceRules.Runtime(actor);
+        return runtime?.Settings.combatVersion>=6 ? runtime.Elapsed : double.NegativeInfinity;
+    }
+    static bool SameActor(Departure entry,Status actor)=>entry.Actor==actor && entry.LifeId==actor.ReflectionLifeId;
+    static bool Stale(Departure entry,double now)=>entry.Actor==null || entry.Actor.HP<=0
+        || entry.LifeId!=entry.Actor.ReflectionLifeId || now>=entry.ExpiresAt;
+    void Purge(Status actor)
+    {
+        double now=Time(actor);
+        for(int i=departures.Count-1;i>=0;i--)if(Stale(departures[i],now))departures.RemoveAt(i);
+        for(int i=fruitlessReturns.Count-1;i>=0;i--)if(Stale(fruitlessReturns[i],now))fruitlessReturns.RemoveAt(i);
+        for(int i=blockedDestinations.Count-1;i>=0;i--)if(now>=blockedDestinations[i].ExpiresAt)blockedDestinations.RemoveAt(i);
+    }
+    bool HasBlocked(Vector3Int cell)
+    {foreach(var entry in blockedDestinations)if(entry.Cell==cell)return true;return false;}
+    public void RecordBlockedDestination(Vector3 requested,Status actor=null)
+    {
+        Purge(actor);
         var cell = GridHelper.ToGridXZ(requested);
-        if (blockedDestinations.Contains(cell)) return;
+        if (HasBlocked(cell)) return;
         if (blockedDestinations.Count >= Limit) blockedDestinations.RemoveAt(0);
-        blockedDestinations.Add(cell);
+        double now=Time(actor);
+        blockedDestinations.Add(new BlockedCell{Cell=cell,ExpiresAt=double.IsNegativeInfinity(now)?double.PositiveInfinity:now+5});
     }
     /// <summary>A successful attack/skill may destroy or relocate an occupant; no hidden re-query is needed.</summary>
     public void InvalidateBlockedDestinations() => blockedDestinations.Clear();
@@ -35,51 +57,54 @@ public sealed class AITurnMovementHistory
     public void Record(Status actor, Vector3 before, Vector3 after, bool success, int actualNewlyExplored = 0, bool wasRetreat = false)
     {
         if (!success || actor == null || GridHelper.ToGridXZ(before) == GridHelper.ToGridXZ(after)) return;
+        Purge(actor);
+        double now=Time(actor),expires=double.IsNegativeInfinity(now)?double.PositiveInfinity:now+30;
         var destination = GridHelper.ToGridXZ(after);
         bool returned = false;
         foreach (var departure in departures)
-            if (departure.Actor == actor && departure.Cell == destination) { returned = true; break; }
+            if (SameActor(departure,actor) && departure.Cell == destination) { returned = true; break; }
         if (returned)
         {
             if (actualNewlyExplored > 0)
             {
                 for (int i = fruitlessReturns.Count - 1; i >= 0; i--)
-                    if (fruitlessReturns[i].Actor == actor && fruitlessReturns[i].Cell == destination)
+                    if (SameActor(fruitlessReturns[i],actor) && fruitlessReturns[i].Cell == destination)
                         fruitlessReturns.RemoveAt(i);
             }
             else if (!FruitlessReturn(actor, destination))
             {
                 if (fruitlessReturns.Count >= Limit) fruitlessReturns.RemoveAt(0);
-                fruitlessReturns.Add(new Departure { Actor = actor, Cell = destination, Facing = actor.direction });
+                fruitlessReturns.Add(new Departure { Actor = actor, Cell = destination, Facing = actor.direction,ExpiresAt=expires,LifeId=actor.ReflectionLifeId });
             }
         }
-        blockedDestinations.Remove(GridHelper.ToGridXZ(before));
+        for(int i=blockedDestinations.Count-1;i>=0;i--)if(blockedDestinations[i].Cell==GridHelper.ToGridXZ(before))blockedDestinations.RemoveAt(i);
         if (departures.Count >= Limit) departures.RemoveAt(0);
         departures.Add(new Departure { Actor = actor, Cell = GridHelper.ToGridXZ(before), Facing = actor.direction,
-            RetreatDestination = wasRetreat ? destination : (Vector3Int?)null });
+            RetreatDestination = wasRetreat ? destination : (Vector3Int?)null,ExpiresAt=expires,LifeId=actor.ReflectionLifeId });
     }
 
     bool FruitlessReturn(Status actor, Vector3Int destination)
     {
         foreach (var entry in fruitlessReturns)
-            if (entry.Actor == actor && entry.Cell == destination && entry.Facing == actor.direction) return true;
+            if (SameActor(entry,actor) && entry.Cell == destination && entry.Facing == actor.direction) return true;
         return false;
     }
 
     public bool ShouldReject(AIAction action, AIBoardState board)
     {
         if (action?.Unit == null) return false;
+        Purge(action.Unit);
         bool ordinaryAdvance = action.ActionType == AIActionType.Move || action.ActionType == AIActionType.Support || action.ActionType == AIActionType.Surround;
         if (!ordinaryAdvance && action.ActionType != AIActionType.Retreat && action.ActionType != AIActionType.DefenseRepos) return false;
         var destination = GridHelper.ToGridXZ(action.TargetPos);
-        if (blockedDestinations.Contains(destination)) return true;
+        if (HasBlocked(destination)) return true;
         if (!ordinaryAdvance) return false;
         bool returning = false, sameView = false, lastMoveFound = false;
         var current = action.Unit.transform.position;
         for (int i = departures.Count - 1; i >= 0; i--)
         {
             var departure = departures[i];
-            if (departure.Actor != action.Unit) continue;
+            if (!SameActor(departure,action.Unit)) continue;
             if (!lastMoveFound)
             {
                 lastMoveFound = true;

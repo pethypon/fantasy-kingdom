@@ -240,6 +240,7 @@ public class PlayerMove : TurnState
     private void HandleRightClick()
     {
         if (!Context.RightClickDown) return;
+        if(Turn.Simultaneous?.IsWindingUp(SelectedUnit) == true) Turn.Simultaneous.CancelAttack(SelectedUnit);
 
         Systems.MoveGenerator.MoveReset();
         RefreshVision();

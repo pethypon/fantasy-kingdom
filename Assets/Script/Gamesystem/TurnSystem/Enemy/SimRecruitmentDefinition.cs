@@ -9,7 +9,8 @@ public readonly struct SimRecruitmentDefinition
     public readonly PassiveSkill Passive;
     public readonly bool AssassinPassive;
     public readonly BoardActionProfile ActionProfile;
-    public SimRecruitmentDefinition(UnitData definition)
+    public readonly RealtimeUnitTiming Timing;
+    public SimRecruitmentDefinition(UnitData definition, RealtimeUnitTiming? fixedTiming = null)
     {
         SoulCostOverride = definition.soulCostOverride;
         HP = definition.FixedMaxHP; ATK = definition.FixedATK; DEF = definition.FixedDEF; APCost = definition.costAP;
@@ -25,5 +26,6 @@ public readonly struct SimRecruitmentDefinition
         SkillId = special ? -1 : definition.useAuthoredAbilities ? definition.authoredSkillId
             : SkillData.FixedSkillIds.TryGetValue(definition.kind, out int skill) ? skill : -1;
         ActionProfile = definition.actionProfile;
+        Timing = fixedTiming ?? RealtimeUnitTimings.Resolve(definition);
     }
 }

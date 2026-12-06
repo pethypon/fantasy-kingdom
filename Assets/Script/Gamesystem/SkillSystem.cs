@@ -72,6 +72,7 @@ public class SkillSystem : MonoBehaviour
         }
 
         // 攻撃スキル
+        if(SummonTurnRules.IsAttackSkill(skill)) turnGenerator?.Simultaneous?.Recovery.RecordHostile(attacker);
         BoardActorAnimation.NotifySkill(attacker, target != null ? (Vector3?)target.transform.position : null);
         if (skill.Multiplier > 0 && target != null)
         {
@@ -367,6 +368,8 @@ public class SkillSystem : MonoBehaviour
     public void ExecuteAreaSkill(Status attacker, SkillData skill, List<Status> targets)
     {
         if (skill == null || targets == null || !AttackPatterns.CanUseSkills(attacker) || SummonTurnRules.SkillBlocked(attacker, skill)) return;
+        if(StatusEffectSystem.IsStunned(attacker) || SpecialSkillRuntime.AttackBlocked(attacker)) return;
+        if(SummonTurnRules.IsAttackSkill(skill)) turnGenerator?.Simultaneous?.Recovery.RecordHostile(attacker);
 
         // Special Ability: 迫撃適応の対象数カウント
         int enemyHitCount = 0;

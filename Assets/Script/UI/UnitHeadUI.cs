@@ -37,6 +37,16 @@ public class UnitHeadUI : MonoBehaviour
     // 実際に画面へ表示する頭上UI
     private GameObject headUIObject;
     private RectTransform headUIRect;
+    private UnitHeadLayout layout;
+    private Vector2 layoutOffsetPixels;
+    private Vector3 layoutAnchor;
+    private float layoutPixelScale=1;
+    private RectTransform leader;
+    private Image leaderImage;
+    private readonly Vector3[] layoutCorners=new Vector3[4];
+    private Vector2 cachedLeaderStart,cachedLeaderSize;
+    private float cachedLeaderAngle=float.NaN;
+    private Color cachedLeaderColor;
 
 
     // ============================================================
@@ -374,6 +384,9 @@ public class UnitHeadUI : MonoBehaviour
 
         // 初期値反映
         Refresh();
+        layout=headLayer.GetComponent<UnitHeadLayout>() ?? headLayer.gameObject.AddComponent<UnitHeadLayout>();
+        layout.Register(this);
+        EnsureLeader();
     }
 
 
@@ -405,6 +418,8 @@ public class UnitHeadUI : MonoBehaviour
             SetHeadUIVisible(false);
             return;
         }
+        if(status.team!=Team.Player&&status.RuntimeSystems?.VisionGenerator?.IsActorVisibleTo(Team.Player,status)!=true)
+        {SetHeadUIVisible(false);return;}
 
 
         // ========================================================
@@ -505,8 +520,12 @@ public class UnitHeadUI : MonoBehaviour
                 screenPosition.y + yOffset,
                 0f
             );
+        layoutAnchor=desiredPosition;
+        layoutPixelScale=Mathf.Max(.0001f,uiScale*screenCanvas.scaleFactor);
+        desiredPosition+=new Vector3(layoutOffsetPixels.x,layoutOffsetPixels.y,0);
         if (headUIRect.position != desiredPosition)
             headUIRect.position = desiredPosition;
+        UpdateLeader();
 
 
         // ========================================================
@@ -649,6 +668,7 @@ public class UnitHeadUI : MonoBehaviour
     {
         if (headUIObject == null)
             return;
+        if(!visible){layoutOffsetPixels=Vector2.zero;if(leader!=null&&leader.gameObject.activeSelf)leader.gameObject.SetActive(false);}
 
         if (
             headUIObject.activeSelf
@@ -659,6 +679,69 @@ public class UnitHeadUI : MonoBehaviour
                 visible
             );
         }
+    }
+    internal bool TryGetLayout(out Vector2 anchor,out Vector2 size,out Rect viewport,out bool selected,out string id)
+    {
+        anchor=layoutAnchor;size=new Vector2(BaseUIWidth,cachedUsesBarrier?BaseUIHeight:20)*layoutPixelScale;
+        viewport=mainCamera!=null?new Rect(0,0,mainCamera.pixelWidth,mainCamera.pixelHeight):default;
+        selected=status!=null&&UnitPanelUI.SelectedStatus==status;id=status!=null?status.ReflectionLifeId:null;
+        if(status!=null&&status.team!=Team.Player&&status.RuntimeSystems?.VisionGenerator?.IsActorVisibleTo(Team.Player,status)!=true)
+        {SetHeadUIVisible(false);return false;}
+        return headUIObject!=null&&headUIObject.activeInHierarchy&&status!=null&&status.IsAlive&&viewport.Contains(anchor);
+    }
+    internal void ApplyHeadOffset(Vector2 offset)
+    {
+        layoutOffsetPixels=offset;
+        if(headUIRect==null)return;
+        var position=layoutAnchor+new Vector3(offset.x,offset.y,0);
+        if(headUIRect.position!=position)headUIRect.position=position;
+        UpdateLeader();
+    }
+    void UpdateLeader()
+    {
+        float distance=layoutOffsetPixels.magnitude;
+        if(distance<6||headUIObject==null||!headUIObject.activeInHierarchy)
+        {if(leader!=null&&leader.gameObject.activeSelf)leader.gameObject.SetActive(false);return;}
+        EnsureLeader();
+        if(!leader.gameObject.activeSelf)leader.gameObject.SetActive(true);
+        Vector2 direction=layoutOffsetPixels/distance;
+        Vector2 half=new Vector2(BaseUIWidth,cachedUsesBarrier?BaseUIHeight:20)*layoutPixelScale*.5f;
+        float edge=Mathf.Min(Mathf.Abs(direction.x)>.001f?half.x/Mathf.Abs(direction.x):float.MaxValue,
+            Mathf.Abs(direction.y)>.001f?half.y/Mathf.Abs(direction.y):float.MaxValue);
+        float length=Mathf.Max(0,distance-edge-2);
+        Vector2 start=-layoutOffsetPixels/layoutPixelScale,size=new Vector2(length/layoutPixelScale,1.25f/layoutPixelScale);
+        float angle=Mathf.Atan2(direction.y,direction.x)*Mathf.Rad2Deg;
+        Color color=status!=null&&UnitPanelUI.SelectedStatus==status?new Color(.65f,.85f,1,.9f):new Color(.76f,.68f,.45f,.75f);
+        if(cachedLeaderStart!=start){cachedLeaderStart=start;leader.anchoredPosition=start;}
+        if(cachedLeaderSize!=size){cachedLeaderSize=size;leader.sizeDelta=size;}
+        if(cachedLeaderAngle!=angle){cachedLeaderAngle=angle;leader.localRotation=Quaternion.Euler(0,0,angle);}
+        if(cachedLeaderColor!=color){cachedLeaderColor=color;leaderImage.color=color;}
+    }
+    void EnsureLeader()
+    {
+        if(leader!=null||headUIRect==null)return;
+        var go=new GameObject("HeadLeader",typeof(RectTransform),typeof(Image));go.transform.SetParent(headUIRect,false);go.transform.SetAsFirstSibling();
+        leader=go.GetComponent<RectTransform>();leader.anchorMin=leader.anchorMax=new Vector2(.5f,.5f);leader.pivot=new Vector2(0,.5f);
+        leaderImage=go.GetComponent<Image>();leaderImage.raycastTarget=false;go.SetActive(false);
+    }
+    internal Rect RenderedHeadRectangle(Camera canvasCamera)
+    {
+        if(hpFrameRect==null)return default;
+        var result=ScreenRectangle(hpFrameRect,canvasCamera);
+        if(barrierFrame!=null&&barrierFrame.activeInHierarchy)
+        {
+            var barrier=ScreenRectangle((RectTransform)barrierFrame.transform,canvasCamera);
+            float x=Mathf.Min(result.xMin,barrier.xMin),y=Mathf.Min(result.yMin,barrier.yMin);
+            result=Rect.MinMaxRect(x,y,Mathf.Max(result.xMax,barrier.xMax),Mathf.Max(result.yMax,barrier.yMax));
+        }
+        return result;
+    }
+    Rect ScreenRectangle(RectTransform rect,Camera canvasCamera)
+    {
+        rect.GetWorldCorners(layoutCorners);Vector2 low=new Vector2(float.PositiveInfinity,float.PositiveInfinity),high=new Vector2(float.NegativeInfinity,float.NegativeInfinity);
+        for(int i=0;i<layoutCorners.Length;i++)
+        {var point=RectTransformUtility.WorldToScreenPoint(canvasCamera,layoutCorners[i]);low=Vector2.Min(low,point);high=Vector2.Max(high,point);}
+        return Rect.MinMaxRect(low.x,low.y,high.x,high.y);
     }
 
 
@@ -905,6 +988,7 @@ public class UnitHeadUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        if(layout!=null)layout.Unregister(this);
         if (ownedGaugeSprite != null) Destroy(ownedGaugeSprite);
         // HeadUIはユニットの子ではなく
         // ScreenCanvasの子になっているので、

@@ -25,7 +25,7 @@ public static class SimActionGenerator
         for (int i = 0; i < board.Units.Count; i++)
         {
             var unit = board.Units[i];
-            if (!unit.IsAlive || unit.Team != team || unit.Type != Type.Unit || unit.IsStunned) continue;
+            if (!unit.IsAlive || unit.Team != team || unit.Type != Type.Unit || unit.IsStunned || !board.CanActNow(unit)) continue;
             yield return null;
             if (!unit.IsMovementBlocked) GenerateMoveActions(board, unit, team, ap, actions);
             GenerateAttackActions(board, unit, team, enemyTeam, ap, actions);
@@ -70,7 +70,7 @@ public static class SimActionGenerator
         for (int i = 0; i < _unitBuffer.Count; i++)
         {
             var unit = _unitBuffer[i];
-            if (unit.IsStunned) continue;
+            if (unit.IsStunned || !board.CanActNow(unit)) continue;
 
             if (!unit.IsMovementBlocked)
                 GenerateMoveActions(board, unit, team, ap, actions);
@@ -91,7 +91,7 @@ public static class SimActionGenerator
     static void GenerateMoveActions(SimBoardState board, SimUnit unit, Team team,
         int ap, SimActionBuffer results)
     {
-
+        if(!board.CanMoveNow(unit)) return;
         int cost = board.CalcMoveCost(unit);
         if (cost > ap) return;
 
@@ -124,7 +124,7 @@ public static class SimActionGenerator
         Team enemyTeam, int ap, SimActionBuffer results)
     {
 
-        if (unit.SummonAttackLocked || !board.Simultaneous && unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
+        if (unit.ATK<=0 || !board.HostilePreparationReady(unit) || board.Simultaneous && unit.AttackCooldown > 1e-7 || unit.SummonAttackLocked || !board.Simultaneous && unit.Type == Type.Unit && unit.NormalAttacksThisTurn >= NormalAttackTurnRules.Limit) return;
         int cost = board.CalcAttackCost(unit);
         if (cost > ap) return;
 
@@ -158,7 +158,7 @@ public static class SimActionGenerator
         if (!AttackPatterns.CanUseSkills(unit) || unit.AssignedSkillId < 0) return;
         if (unit.SkillCooldown > 0) return;
         if (!SkillData.Table.TryGetValue(unit.AssignedSkillId, out var skill)
-            || unit.SummonAttackLocked && SummonTurnRules.IsAttackSkill(skill)) return;
+            || SummonTurnRules.IsAttackSkill(skill) && (unit.SummonAttackLocked || !board.HostilePreparationReady(unit))) return;
         int skillCost = Mathf.Clamp(skill.APCost, 1, APSystem.MaximumSkillAP);
         if (skillCost > ap) return;
 
@@ -389,6 +389,8 @@ public static class SimActionGenerator
                     int dmg = BarrierSystem.PreviewHpLoss(target.HP,target.UsesBarrier ? target.Barrier : 0,raw);
                     bool wouldKill = dmg >= target.HP;
 
+                    float alreadyIncoming = board.Simultaneous ? board.PendingDamageAgainst(target.Id, attacker.Team) : 0;
+                    if (alreadyIncoming >= target.HP + (target.UsesBarrier ? target.Barrier : 0)) score -= raw * .65f;
                     score += dmg * AIConstants.QS_Attack_DmgMult;
                     score += Mathf.Min(target.Barrier, raw) * AIConstants.QS_Attack_DmgMult;
                     if (wouldKill)

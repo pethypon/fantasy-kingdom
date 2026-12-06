@@ -37,6 +37,10 @@ public class APPanelUI : MonoBehaviour
 
     private int lastAP = -1;
     private int lastMax = -1;
+    private int lastReserved = -1;
+    private TurnGenerator turn;
+    private TextMeshProUGUI apLabel;
+    private ResourceValueTooltip apTooltip;
 
     private void Awake()
     {
@@ -75,19 +79,27 @@ public class APPanelUI : MonoBehaviour
             apText.alignment = TextAlignmentOptions.Center;
             apText.fontStyle = TMPro.FontStyles.Bold;
         }
+        apLabel=transform.Find("APLabel")?.GetComponent<TextMeshProUGUI>();
+        apTooltip=GetComponent<ResourceValueTooltip>() ?? gameObject.AddComponent<ResourceValueTooltip>();
     }
 
     private void Update()
     {
         if (factionState == null) return;
-
-        int current = factionState.GetAP(displayTeam);
+        if(turn==null) turn=factionState.GetComponent<TurnGenerator>();
+        var runtime=turn?.Simultaneous;
+        int reserved=runtime?.Enabled==true ? runtime.ReservedAP(displayTeam) : 0;
+        int current = runtime?.Enabled==true ? runtime.AvailableAP(displayTeam) : factionState.GetAP(displayTeam);
         int max = GetMaxAP();
 
-        if (current == lastAP && max == lastMax) return;
+        if (current == lastAP && max == lastMax && reserved==lastReserved) return;
 
         lastAP = current;
         lastMax = max;
+        lastReserved=reserved;
+        if(apLabel!=null)apLabel.text=reserved>0 ? $"AP  予約 {reserved}" : "行動ポイント";
+        if(apTooltip!=null)apTooltip.Value=$"使用可能AP {current} / {max}"+(reserved>0 ? $"\n攻撃の予約AP {reserved}（不成立なら解除）" : "")
+            +(runtime?.Enabled==true ? $"\n毎秒 +{runtime.Settings.apPerSecond} AP\n市民はAP上限を増加（回復速度は一定）" : "");
 
         if (apText != null)
             apText.text = current + " / " + max;

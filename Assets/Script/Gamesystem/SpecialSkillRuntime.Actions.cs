@@ -229,11 +229,13 @@ public static partial class SpecialSkillRuntime
         CombatRuleTelemetry.Record("crossbow_stake_attach", caster, target);
         if (state.stakeAId == id || state.stakeBId == id) return;
         if (string.IsNullOrEmpty(state.stakeAId))
-        { state.stakeAId = id; state.stakeAAppliedTurn = state.ownerTurn; return; }
+        { state.stakeAId = id; state.stakeAAppliedTurn = state.ownerTurn;
+            if (IsRealtime(caster)) { state.stakeAAppliedAtMs = RealtimeNowMs(caster); InvalidateRealtimeSchedule(); } return; }
         if (!string.IsNullOrEmpty(state.stakeBId))
-        { state.stakeAId = state.stakeBId; state.stakeAAppliedTurn = state.stakeBAppliedTurn; }
+        { state.stakeAId = state.stakeBId; state.stakeAAppliedTurn = state.stakeBAppliedTurn; state.stakeAAppliedAtMs = state.stakeBAppliedAtMs; }
         state.stakeBId = id;
         state.stakeBAppliedTurn = state.ownerTurn;
+        if (IsRealtime(caster)) { state.stakeBAppliedAtMs = RealtimeNowMs(caster); InvalidateRealtimeSchedule(); }
     }
 
     static bool Reject(out string reason, string message) { reason = message; return false; }

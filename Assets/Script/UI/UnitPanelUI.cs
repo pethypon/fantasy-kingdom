@@ -465,6 +465,7 @@ public partial class UnitPanelUI : MonoBehaviour
         }
 
         SetUnitInformationLayout(false);
+        RefreshCombatTimeline();
         // 中央: ステータス
         if (atkText != null)
         {
@@ -575,6 +576,7 @@ public partial class UnitPanelUI : MonoBehaviour
         if (kindText != null)
             kindText.text = BuildingEffectText(currentUnit, turnGenerator?.Systems.TerritorySystem
                 ?? turnGenerator?.Systems.BuildSystem?.Territory);
+        RefreshBoundaryDanger();
         if (passiveText != null)
             passiveText.text = "";
 
@@ -609,11 +611,18 @@ public partial class UnitPanelUI : MonoBehaviour
 
         bool canAttack = !StatusEffectSystem.IsStunned(currentUnit) && apSystem != null
             && apSystem.CanAct(Team.Player, APSystem.ActionType.Attack, currentUnit);
+        var liveClock=turnGenerator?.Simultaneous;
+        if(liveClock?.Enabled==true && (liveClock.IsWindingUp(currentUnit) || liveClock.AttackCooldownRemaining(currentUnit)>0
+            || liveClock.PostMoveAttackDelayRemaining(currentUnit)>0)) canAttack=false;
 
         if (attackButton != null)
         {
             attackButton.interactable = canAttack;
-            UpdateButtonLabel(attackButton, SummonTurnRules.AttackLocked(currentUnit) ? (turnGenerator?.Simultaneous?.Enabled == true ? "召喚後の攻撃待機" : "次ターンから攻撃") : NormalAttackTurnRules.Exhausted(currentUnit) ? "通常攻撃済み" : turnGenerator != null && turnGenerator.CurrentState is PlayerAttack attack && attack.attackmode == PlayerMove.AttackMode.Normal ? "攻撃モード" : "攻撃 <size=70%>[1]</size>", apSystem != null ? apSystem.CalcCost(APSystem.ActionType.Attack,currentUnit) : APSystem.BaseAttackCost, canAttack);
+            string label=liveClock?.Enabled==true && liveClock.IsWindingUp(currentUnit) ? "攻撃準備中"
+                : SummonTurnRules.AttackLocked(currentUnit) ? (liveClock?.Enabled==true ? $"出撃待機 {liveClock.SummonAttackLockRemaining(currentUnit):0.0}s" : "次ターンから攻撃")
+                : liveClock?.Enabled==true && liveClock.AttackCooldownRemaining(currentUnit)>0 ? $"攻撃待機 {liveClock.AttackCooldownRemaining(currentUnit):0.0}s"
+                : NormalAttackTurnRules.Exhausted(currentUnit) ? "通常攻撃済み" : turnGenerator != null && turnGenerator.CurrentState is PlayerAttack attack && attack.attackmode == PlayerMove.AttackMode.Normal ? "攻撃モード" : "攻撃 <size=70%>[1]</size>";
+            UpdateButtonLabel(attackButton,label,apSystem != null ? apSystem.CalcCost(APSystem.ActionType.Attack,currentUnit) : APSystem.BaseAttackCost,canAttack);
         }
         if (skillButton != null)
         {

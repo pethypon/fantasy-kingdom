@@ -13,9 +13,9 @@ public static partial class SaveSystem
 
     public static void RestoreResources(ResourceSaveData src, FactionState.ResourceData dst)
     {
-        dst.Wood = src.Wood; dst.Stone = src.Stone; dst.Water = src.Water;
-        dst.MagicOre = src.MagicOre; dst.Iron = src.Iron;
-        dst.Wheat = src.Wheat; dst.Bread = src.Bread; dst.Citizen = src.Citizen;
+        if(src==null || dst==null) return;
+        dst.SetWhole(new FacilityData.ProductionBundle {Wood=src.Wood,Stone=src.Stone,Water=src.Water,
+            MagicOre=src.MagicOre,Iron=src.Iron,Wheat=src.Wheat,Bread=src.Bread,Citizen=src.Citizen});
     }
 
     public static void RestoreAP(APSaveData src, FactionState.APData dst)

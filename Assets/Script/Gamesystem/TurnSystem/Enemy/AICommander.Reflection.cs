@@ -147,7 +147,7 @@ public partial class AICommander
                 turnMovementHistory.Record(movementActor, movementOrigin, movementActor.transform.position, success,
                     Mathf.Max(0, (_board?.OwnExploredCells?.Count ?? 0) - exploredBefore), action.ActionType == AIActionType.Retreat);
             if (!success && _actionExecutor.LastMoveWasBlocked)
-                turnMovementHistory.RecordBlockedDestination(_actionExecutor.LastRequestedDestination);
+                turnMovementHistory.RecordBlockedDestination(_actionExecutor.LastRequestedDestination,movementActor);
             else if (success && (action.ActionType == AIActionType.Attack || action.ActionType == AIActionType.SkillUse))
                 turnMovementHistory.InvalidateBlockedDestinations();
             // Credit the executed route before after-action features can replace its waypoint.

@@ -55,6 +55,7 @@ public sealed class StrategicEconomyForecast
     readonly double[] temporaryIncome = new double[ResourceCount];
     readonly double[] probableProduction = new double[ResourceCount];
     bool[] operatingRecipes = Array.Empty<bool>();
+    bool[] splitRecipes = Array.Empty<bool>();
     readonly float[,] chainEdges = new float[ResourceCount, ResourceCount];
     AIBoardState preparedBoard;
     int generation = -1, reserveOverride, forecastOverride, citizenCapacity, warehouseBonus;
@@ -192,6 +193,10 @@ public sealed class StrategicEconomyForecast
     EconomyForecastResult Run(AIBoardState board, AIAction candidate, bool capture, int investmentTurns = 0,
         UnitData pendingRecruit = null, int recruitWaitTurns = 0, RecruitmentSchedule schedule = null)
     {
+        // Current-roster forecasts use actual per-source seconds/recipe phases. Hypothetical purchases are separately
+        // estimated below until their completion intents are part of the same projected event stream.
+        if(candidate==null && pendingRecruit==null && schedule==null && board.OwnSimultaneousRuntime?.Settings.combatVersion>=6)
+            return RunRealtime(board,capture,investmentTurns>0?investmentTurns:ForecastTurns);
         Read(board.EnemyResources, stock);
         Array.Clear(produced, 0, ResourceCount); Array.Clear(demanded, 0, ResourceCount); Array.Clear(temporaryIncome, 0, ResourceCount); Array.Clear(probableProduction, 0, ResourceCount);
         var snapshot = capture ? new Snapshot() : null;
@@ -254,8 +259,34 @@ public sealed class StrategicEconomyForecast
         int expectedHPDamage = 0, expectedDeaths = 0;
         int starvationGrace = Mathf.Clamp(GameAuthoringRules.Active?.starvationGraceTurns ?? 10, 1, 100);
         if (operatingRecipes.Length < recipes.Count) Array.Resize(ref operatingRecipes, Mathf.Max(32, recipes.Count));
+        var splitRuntime = board.OwnSimultaneousRuntime;
+        bool splitProduction = EconomySystem.SplitProductionEnabled(splitRuntime);
+        if (splitRecipes.Length < recipes.Count) Array.Resize(ref splitRecipes, Mathf.Max(32, recipes.Count));
+        for (int r = 0; r < recipes.Count; r++) splitRecipes[r] = splitProduction
+            && EconomySystem.CanSplitProduction(recipeActors[r], r == replacedRecipe ? additionalRecipe : recipes[r]);
+        bool splitAdditional = splitProduction && hasRecipe && replacedRecipe < 0 && candidate?.ActionType == AIActionType.Build
+            && EconomySystem.CanSplitDefinition(candidate.FacilityDefinition != null ? candidate.FacilityDefinition.behaviourKind : candidate.Facility,
+                candidate.FacilityDefinition, additionalRecipe);
         for (int t = 0; t < turns; t++)
         {
+            if (splitProduction)
+            {
+                double horizon = splitRuntime.RoundRemaining + 30 * t;
+                double previousHorizon = t == 0 ? 0 : splitRuntime.RoundRemaining + 30 * (t - 1);
+                for (int r = 0; r < recipes.Count; r++)
+                {
+                    if (!splitRecipes[r]) continue;
+                    var output = t == 0 && !recipeActors[r].BuildingOperationAvailable ? default
+                        : (r == replacedRecipe ? additionalRecipe : recipes[r]).Output;
+                    AddSplitForecast(splitRuntime.Production, recipeActors[r].ReflectionLifeId, board.ActorTeam, output, previousHorizon, horizon);
+                }
+                if (splitAdditional) AddSplitForecast(splitRuntime.Production, null, board.ActorTeam, additionalRecipe.Output, previousHorizon, horizon);
+                AddOutput(Difference(splitRuntime.Production.PreviewRetired(board.ActorTeam, horizon),
+                    splitRuntime.Production.PreviewRetired(board.ActorTeam, previousHorizon)));
+                // These payouts arrive before owner-boundary maintenance, with the canonical storage limit.
+                if (EconomySystem.IsResourceCapacityEnforced(resourceBonus))
+                    for (int resource = 0; resource < CitizenIndex; resource++) stock[resource] = Math.Min(stock[resource], FactionState.BaseResourceCap + resourceBonus);
+            }
             if (schedule != null && schedule.Scheduled < Mathf.Min(3, schedule.Units.Count))
             {
                 var recruit = schedule.Units[schedule.Scheduled];
@@ -312,8 +343,8 @@ public sealed class StrategicEconomyForecast
             if (board.EnemyCrystalHP > 0) AddCrystalIncome(productionTurn);
             for (int r = 0; r < recipes.Count; r++)
                 if (operatingRecipes[r]) ProcessProduction(r == replacedRecipe ? additionalRecipe : recipes[r], productionTurn,
-                    ref breadFail, ref stopped, ref inputMask);
-            if (additionalOperating) ProcessProduction(additionalRecipe, productionTurn, ref breadFail, ref stopped, ref inputMask);
+                    ref breadFail, ref stopped, ref inputMask, splitRecipes[r]);
+            if (additionalOperating) ProcessProduction(additionalRecipe, productionTurn, ref breadFail, ref stopped, ref inputMask, splitAdditional);
             if (stock[BreadIndex] > 0 && stock[CitizenIndex] < capacity)
             {
                 stock[BreadIndex]--; demanded[BreadIndex]++;
@@ -369,6 +400,47 @@ public sealed class StrategicEconomyForecast
         return result;
     }
 
+    EconomyForecastResult RunRealtime(AIBoardState board,bool capture,int periods)
+    {
+        var future=board.OwnSimultaneousRuntime?.Economy?.ForecastRealtime(board.ActorTeam,periods*30d);
+        if(future==null)return new EconomyForecastResult(EconomicState.Warning,0,0,board.EnemyResources?.Bread??0,false,false,false);
+        float net=(float)((RealtimeEconomyForecast.Amount(future.Produced,ResourceKind.Bread)-RealtimeEconomyForecast.Amount(future.Required,ResourceKind.Bread))/periods);
+        float coverage=net<0?(float)(RealtimeEconomyForecast.Amount(future.Initial,ResourceKind.Bread)/Math.Max(AIEconomySettings.Active.Epsilon,-net)):float.PositiveInfinity;
+        bool bread=(future.MandatoryFailureMask&(1<<BreadIndex))!=0,upkeep=future.MandatoryFailureMask!=0,stopped=future.InputFailureMask!=0;
+        if(bread)coverage=Mathf.Min(coverage,(float)(future.FirstMandatoryShortageSeconds/30d));
+        bool warning=coverage<ReserveTurns+Mathf.Clamp(AIEconomySettings.Active.breadCoverageMarginTurns,0,8);
+        for(int i=0;i<CitizenIndex;i++)warning|=RealtimeEconomyForecast.Amount(future.Required,(ResourceKind)i)>RealtimeEconomyForecast.Amount(future.Produced,(ResourceKind)i)+AIEconomySettings.Active.Epsilon;
+        var state=future.FirstPeriodMandatoryMask!=0 || future.FirstPeriodInputMask!=0?EconomicState.Collapse
+            :upkeep || stopped?EconomicState.Crisis:warning?EconomicState.Warning:EconomicState.Healthy;
+        var result=new EconomyForecastResult(state,net,coverage,(float)future.MinimumBread,bread,upkeep,stopped,future.MandatoryFailureMask,
+            future.InputFailureMask,future.FirstPeriodMandatoryMask,future.FirstPeriodInputMask,future.ExpectedUnitHPDamage,future.ExpectedUnitDeaths);
+        if(capture)
+        {
+            var snapshot=new Snapshot();
+            for(int i=0;i<CitizenIndex;i++)
+            {
+                var resource=(ResourceKind)i;
+                snapshot.Initial[i]=(float)RealtimeEconomyForecast.Amount(future.Initial,resource);
+                snapshot.Projected[i]=(float)RealtimeEconomyForecast.Amount(future.Projected,resource);
+                snapshot.Production[i]=(float)(RealtimeEconomyForecast.Amount(future.Produced,resource)/periods);
+                snapshot.Mandatory[i]=(float)(RealtimeEconomyForecast.Amount(future.Required,resource)/periods);
+                snapshot.TemporaryIncome[i]=(float)RealtimeEconomyForecast.Amount(future.OpeningIncome,resource);
+                snapshot.PermanentProduction[i]=snapshot.Production[i]-snapshot.TemporaryIncome[i]/periods;
+                snapshot.PotentialProduction[i]=snapshot.PermanentProduction[i];
+                foreach(var recipe in recipes)
+                {
+                    if(AIBasicResourceEconomy.NetOutput(recipe,i)>AIEconomySettings.Active.Epsilon)snapshot.ProducerCounts[i]++;
+                    if(AIBasicResourceEconomy.ExpectedNetOutput(recipe,i)>AIEconomySettings.Active.Epsilon)snapshot.PotentialSourceCounts[i]++;
+                }
+            }
+            snapshot.Initial[CitizenIndex]=future.InitialCitizens;snapshot.Projected[CitizenIndex]=future.ProjectedCitizens;
+            snapshot.NaturalCitizenGrowthPerTurn=Math.Max(0,future.ProjectedCitizens-future.InitialCitizens)/(float)periods;
+            snapshot.Production[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;snapshot.PermanentProduction[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;
+            snapshot.PotentialProduction[CitizenIndex]=snapshot.NaturalCitizenGrowthPerTurn;snapshot.Result=result;baseline=snapshot;
+        }
+        return result;
+    }
+
     bool PayMaintenance(FacilityData.FacilityLevelData recipe, ref bool breadFail, ref bool upkeepFail,
         ref bool stopped, ref int mandatoryMask)
     {
@@ -386,7 +458,7 @@ public sealed class StrategicEconomyForecast
     }
 
     void ProcessProduction(FacilityData.FacilityLevelData recipe, int turn, ref bool breadFail,
-        ref bool stopped, ref int inputMask)
+        ref bool stopped, ref int inputMask, bool splitGuaranteed = false)
     {
         if (!recipe.HasProduction || !FacilityData.IsProductionTurn(turn, recipe)) return;
         // A due recipe retains requested inputs even when it cannot operate.
@@ -398,7 +470,7 @@ public sealed class StrategicEconomyForecast
             breadFail |= (inputMissing & (1 << BreadIndex)) != 0;
             stopped |= IsImportant(recipe); return;
         }
-        AddTo(stock, recipe.Input, -1); AddOutput(recipe.Output);
+        AddTo(stock, recipe.Input, -1); if (!splitGuaranteed) AddOutput(recipe.Output);
         // Only guaranteed bonuses may finance mandatory obligations.
         if (recipe.BonusChance1 >= 1) AddOutput(recipe.BonusOutput1);
         if (recipe.BonusChance2 >= 1) AddOutput(recipe.BonusOutput2);
@@ -406,6 +478,14 @@ public sealed class StrategicEconomyForecast
         if (recipe.BonusChance1 > 0 && recipe.BonusChance1 < 1) AddTo(probableProduction, recipe.BonusOutput1, recipe.BonusChance1);
         if (recipe.BonusChance2 > 0 && recipe.BonusChance2 < 1) AddTo(probableProduction, recipe.BonusOutput2, recipe.BonusChance2);
     }
+
+    void AddSplitForecast(SimultaneousProductionLedger ledger, string actor, Team owner, FacilityData.ProductionBundle output,
+        double previousHorizon, double horizon)
+        => AddOutput(Difference(ledger.Preview(actor, owner, output, horizon), ledger.Preview(actor, owner, output, previousHorizon)));
+    static FacilityData.ProductionBundle Difference(FacilityData.ProductionBundle current, FacilityData.ProductionBundle previous)
+        => new FacilityData.ProductionBundle { Wood = Math.Max(0, current.Wood - previous.Wood), Stone = Math.Max(0, current.Stone - previous.Stone),
+            Iron = Math.Max(0, current.Iron - previous.Iron), MagicOre = Math.Max(0, current.MagicOre - previous.MagicOre),
+            Wheat = Math.Max(0, current.Wheat - previous.Wheat), Bread = Math.Max(0, current.Bread - previous.Bread), Water = Math.Max(0, current.Water - previous.Water) };
 
     bool IsImportant(FacilityData.FacilityLevelData recipe)
     {
@@ -725,9 +805,10 @@ public sealed class StrategicEconomyForecast
     { Wood = unit.costWood, Stone = unit.costStone, Iron = unit.costIron, MagicOre = unit.costMagic, Bread = unit.costBread, Water = unit.costWater, Citizen = unit.costCitizen };
     static void Read(FactionState.ResourceData resources, double[] values)
     {
-        values[0] = Math.Max(0, resources.Wood); values[1] = Math.Max(0, resources.Stone);
-        values[2] = Math.Max(0, resources.Iron); values[3] = Math.Max(0, resources.MagicOre);
-        values[4] = Math.Max(0, resources.Wheat); values[5] = Math.Max(0, resources.Bread);
-        values[6] = Math.Max(0, resources.Water); values[7] = Math.Max(0, resources.Citizen);
+        var scaled=resources.CaptureScaled();
+        values[0]=scaled.Wood/(double)FactionState.ResourceData.Scale;values[1]=scaled.Stone/(double)FactionState.ResourceData.Scale;
+        values[2]=scaled.Iron/(double)FactionState.ResourceData.Scale;values[3]=scaled.MagicOre/(double)FactionState.ResourceData.Scale;
+        values[4]=scaled.Wheat/(double)FactionState.ResourceData.Scale;values[5]=scaled.Bread/(double)FactionState.ResourceData.Scale;
+        values[6]=scaled.Water/(double)FactionState.ResourceData.Scale;values[7]=Math.Max(0,resources.Citizen);
     }
 }

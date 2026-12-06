@@ -160,7 +160,8 @@ public partial class AIMinimaxEngine
 
         var indices = new int[convertedCandidates.Count];
         var completedScores = new float[candidateScores.Length];
-        for (int iterDepth = Mathf.Min(1, _maxDepth); iterDepth <= _maxDepth; iterDepth++)
+        int searchDepthLimit = initialBoard.Simultaneous ? Mathf.Min(4, _maxDepth) : _maxDepth;
+        for (int iterDepth = Mathf.Min(1, searchDepthLimit); iterDepth <= searchDepthLimit; iterDepth++)
         {
             if (SearchElapsedMs >= _timeBudgetMs * 0.9f) break;
 
@@ -199,7 +200,7 @@ public partial class AIMinimaxEngine
                 }
 
                 // 残りのAIターンをgreedyに実行
-                yield return SimulateGreedyTurnSteps(boardAfterAction, Team.Enemy);
+                if (!boardAfterAction.Simultaneous) yield return SimulateGreedyTurnSteps(boardAfterAction, Team.Enemy);
 
                 // 深さ2以降の探索
                 float score;
@@ -210,6 +211,7 @@ public partial class AIMinimaxEngine
                 }
                 else
                 {
+                    if (boardAfterAction.Simultaneous) boardAfterAction.AdvanceSimulationTime(boardAfterAction.ReactionSeconds);
                     score = SimBoardEvaluator.Evaluate(boardAfterAction);
                     _nodesEvaluated++;
                 }

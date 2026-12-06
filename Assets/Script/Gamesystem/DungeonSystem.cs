@@ -6,7 +6,7 @@ using UnityEngine;
 /// サブクリスタルで起動し、共有10ターンタイマー中に占有し続けるとアーティファクトを獲得。
 /// 支配変更でも進捗を保持し、報酬後は次の共有10ラウンドへ進む。
 /// </summary>
-public class DungeonSystem : MonoBehaviour
+public partial class DungeonSystem : MonoBehaviour
 {
     public enum Artifact
     {
@@ -27,6 +27,7 @@ public class DungeonSystem : MonoBehaviour
         public bool Contested;       // 双方が同一ダンジョンに存在
         public bool Cleared;         // アーティファクト獲得済み
         public Artifact Reward = Artifact.None;
+        public RealtimeDungeonCycle Realtime = new RealtimeDungeonCycle();
         [System.NonSerialized] public GameObject Marker;    // 視覚表示用
 
         /// <summary>後方互換: SharedRemainingTurns から派生する占有進捗 (0〜ClaimTurns)</summary>
@@ -162,7 +163,8 @@ public class DungeonSystem : MonoBehaviour
                 || !vision.IsInVisionXZ(Team.Player, dungeon.Position)) continue;
             RefreshController(dungeon);
             string owner = dungeon.ClaimingTeam == Team.Player ? "プレイヤー" : dungeon.ClaimingTeam == Team.Enemy ? "異形の軍勢" : "無支配・停止中";
-            ToastMessageUI.Show($"ダンジョン {dungeon.ClaimProgress}/{ClaimTurns} — {owner}", ToastMessageUI.MessageType.Info, 4f);
+            string progress = IsRealtimeMode ? $"{dungeon.Realtime.ProgressMs / 1000.0:0.0}/120秒・次回{(dungeon.Realtime.ArtifactCredit + 2 >= 5 ? "遺物" : "魔石6")}" : $"{dungeon.ClaimProgress}/{ClaimTurns}";
+            ToastMessageUI.Show($"ダンジョン {progress} — {owner}", ToastMessageUI.MessageType.Info, 4f);
         }
     }
 
@@ -202,6 +204,7 @@ public class DungeonSystem : MonoBehaviour
     // Exactly one shared tick after the previous full round, at PlayerStart.
     public void ProcessTurn(Team team, int round)
     {
+        if (IsRealtimeMode) return;
         if (team != Team.Player || round <= LastProcessedRound) return;
         LastProcessedRound = round;
         foreach (var d in _dungeons)
@@ -239,7 +242,7 @@ public class DungeonSystem : MonoBehaviour
         var parent = buildsystem != null ? buildsystem.GetBuildingParent(team) : null;
         if (parent == null) return false;
         foreach (var building in parent.GetComponentsInChildren<Status>())
-            if (building.IsAlive && building.facilityKind == FacilityKind.SubCrystal
+            if (building.IsAlive && RealtimeConstructionRules.IsOperational(building) && building.facilityKind == FacilityKind.SubCrystal
                 && GridHelper.ChebyshevDistance(building.GridPosition, pos) <= SubCrystalSystem.SubCrystalTerritoryRadius)
                 return true;
         return false;
@@ -255,7 +258,8 @@ public class DungeonSystem : MonoBehaviour
 
     public void ActivateFromSubCrystal(Vector3Int subCrystalPos, Team team)
     {
-        foreach (var d in _dungeons) RefreshController(d);
+        if (IsRealtimeMode) RefreshRealtimeControl(turnGenerator.Simultaneous.Elapsed);
+        else foreach (var d in _dungeons) RefreshController(d);
     }
 
     public void RestoreDungeons(List<DungeonInfo> saved, int lastRound)
@@ -267,6 +271,8 @@ public class DungeonSystem : MonoBehaviour
         {
             d.Cleared = false;
             d.SharedRemainingTurns = Mathf.Clamp(d.SharedRemainingTurns, 1, ClaimTurns);
+            if (IsRealtimeMode && (d.Realtime == null || !d.Realtime.Initialized))
+                d.Realtime = RealtimeDungeonCycle.MigrateLegacy(d.SharedRemainingTurns, turnGenerator.Simultaneous.Elapsed);
             d.Marker = CreateMarker(d.Position);
             _dungeons.Add(d);
             RefreshController(d);

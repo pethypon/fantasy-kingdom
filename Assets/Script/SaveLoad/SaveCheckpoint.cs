@@ -4,8 +4,13 @@ public static class SaveCheckpoint
     public static bool CanCapture(TurnGenerator turn, out string reason)
     {
         if (turn?.Simultaneous?.Enabled == true && !turn.Simultaneous.CanSave)
-        { reason = "共通ラウンド・報酬・第三勢力の処理が完了してから保存してください"; return false; }
-        if (turn == null || !(turn.CurrentState is PlayerMove || turn.CurrentState is CampaignRewardTurn) || turn.DeveloperPlayerAIEnabled)
+        {
+            reason="報酬選択・命令確定の完了後に保存してください";
+            return false;
+        }
+        if (turn == null || !(turn.CurrentState is PlayerMove || turn.CurrentState is CampaignRewardTurn
+            || turn.Simultaneous?.RealtimeV06==true && turn.CurrentState is PlayerAttack)
+            || turn.DeveloperPlayerAIEnabled && turn.Simultaneous?.RealtimeV06!=true)
         { reason = "プレイヤーの操作中にセーブできます。自動操作を停止してからお試しください"; return false; }
         if (turn.Systems.BuildSystem != null && turn.Systems.BuildSystem.IsActive
             || turn.Systems.SummonSystem != null && turn.Systems.SummonSystem.IsActive)

@@ -28,6 +28,7 @@ public partial class BuildSystem
     /// <summary>Normal build transaction. Costs are consumed only after a valid instance exists.</summary>
     public bool TryPlaceDefinition(Vector3Int position, FacilityDefinitionData definition, Team team)
     {
+        if(RealtimeConstructionEnabled)return definition!=null && TryStartRealtimeConstruction(position,definition.behaviourKind,team,definition);
         if (definition == null || GetCostFailure(definition, team) != null || mapcreate == null
             || !mapcreate.HasTileAt(position.x, position.z)) return false;
         var kind = definition.behaviourKind;
